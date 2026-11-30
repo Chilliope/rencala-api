@@ -1,4 +1,4 @@
-import { authenticateToken, hashToken } from '../services/auth.js';
+import { authenticateToken } from '../services/auth.js';
 import { DB } from 'schemakit';
 
 export async function authRequired(req, res, next) {
