@@ -70,21 +70,33 @@ function validateTaskPayload(body, { partial = false } = {}) {
     return data;
 }
 
-async function ensureScheduleExists(scheduleId) {
+async function ensureScheduleExists(scheduleId, userId) {
     if (scheduleId === null || scheduleId === undefined) return;
 
     const schedule = await DB.table('schedules')
         .select('id')
         .where('id', scheduleId)
+        .where('user_id', userId)
         .first();
 
     if (!schedule) {
-        throw httpError(400, 'schedule_id does not reference an existing schedule.');
+        throw httpError(400, 'schedule_id does not reference one of your schedules.');
     }
 }
 
 function currentMysqlDateTime() {
     return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+async function findOwnedTask(id, userId) {
+    const task = await DB.table('tasks')
+        .where('id', id)
+        .where('user_id', userId)
+        .first();
+
+    if (!task) throw httpError(404, 'Task not found.');
+
+    return task;
 }
 
 // GET /api/v1/tasks
@@ -96,7 +108,7 @@ router.get('/', asyncHandler(async (req, res) => {
         throw httpError(400, 'per_page must not exceed 100.');
     }
 
-    const query = DB.table('tasks');
+    const query = DB.table('tasks').where('user_id', req.user.id);
 
     if (req.query.status !== undefined) {
         query.where('status', validateEnum(req.query.status, 'status', TASK_STATUSES));
@@ -121,19 +133,11 @@ router.get('/', asyncHandler(async (req, res) => {
     }
 
     if (req.query.due_after !== undefined) {
-        query.where(
-            'due_at',
-            '>=',
-            parseDateTime(req.query.due_after, 'due_after')
-        );
+        query.where('due_at', '>=', parseDateTime(req.query.due_after, 'due_after'));
     }
 
     if (req.query.due_before !== undefined) {
-        query.where(
-            'due_at',
-            '<=',
-            parseDateTime(req.query.due_before, 'due_before')
-        );
+        query.where('due_at', '<=', parseDateTime(req.query.due_before, 'due_before'));
     }
 
     const result = await query
@@ -156,14 +160,19 @@ router.get('/', asyncHandler(async (req, res) => {
 // POST /api/v1/tasks
 router.post('/', asyncHandler(async (req, res) => {
     const data = validateTaskPayload(req.body);
-    await ensureScheduleExists(data.schedule_id);
+    await ensureScheduleExists(data.schedule_id, req.user.id);
+
+    data.user_id = req.user.id;
 
     if (data.status === 'completed') {
         data.completed_at = currentMysqlDateTime();
     }
 
     const result = await DB.table('tasks').insert(data);
-    const task = await DB.table('tasks').where('id', result.insertId).first();
+    const task = await DB.table('tasks')
+        .where('id', result.insertId)
+        .where('user_id', req.user.id)
+        .first();
 
     res.status(201).json({ data: task });
 }));
@@ -171,9 +180,7 @@ router.post('/', asyncHandler(async (req, res) => {
 // GET /api/v1/tasks/:id
 router.get('/:id', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const task = await DB.table('tasks').where('id', id).first();
-
-    if (!task) throw httpError(404, 'Task not found.');
+    const task = await findOwnedTask(id, req.user.id);
 
     res.json({ data: task });
 }));
@@ -181,14 +188,11 @@ router.get('/:id', asyncHandler(async (req, res) => {
 // PATCH /api/v1/tasks/:id
 router.patch('/:id', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const existing = await DB.table('tasks').where('id', id).first();
-
-    if (!existing) throw httpError(404, 'Task not found.');
-
+    const existing = await findOwnedTask(id, req.user.id);
     const data = validateTaskPayload(req.body, { partial: true });
 
     if (Object.hasOwn(data, 'schedule_id')) {
-        await ensureScheduleExists(data.schedule_id);
+        await ensureScheduleExists(data.schedule_id, req.user.id);
     }
 
     if (data.status === 'completed') {
@@ -197,52 +201,59 @@ router.patch('/:id', asyncHandler(async (req, res) => {
         data.completed_at = null;
     }
 
-    await DB.table('tasks').where('id', id).update(data);
-    const task = await DB.table('tasks').where('id', id).first();
+    await DB.table('tasks')
+        .where('id', id)
+        .where('user_id', req.user.id)
+        .update(data);
 
+    const task = await findOwnedTask(id, req.user.id);
     res.json({ data: task });
 }));
 
 // POST /api/v1/tasks/:id/complete
 router.post('/:id/complete', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const existing = await DB.table('tasks').where('id', id).first();
+    await findOwnedTask(id, req.user.id);
 
-    if (!existing) throw httpError(404, 'Task not found.');
+    await DB.table('tasks')
+        .where('id', id)
+        .where('user_id', req.user.id)
+        .update({
+            status: 'completed',
+            completed_at: currentMysqlDateTime(),
+        });
 
-    await DB.table('tasks').where('id', id).update({
-        status: 'completed',
-        completed_at: currentMysqlDateTime(),
-    });
-
-    const task = await DB.table('tasks').where('id', id).first();
+    const task = await findOwnedTask(id, req.user.id);
     res.json({ data: task });
 }));
 
 // POST /api/v1/tasks/:id/reopen
 router.post('/:id/reopen', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const existing = await DB.table('tasks').where('id', id).first();
+    await findOwnedTask(id, req.user.id);
 
-    if (!existing) throw httpError(404, 'Task not found.');
+    await DB.table('tasks')
+        .where('id', id)
+        .where('user_id', req.user.id)
+        .update({
+            status: 'todo',
+            completed_at: null,
+        });
 
-    await DB.table('tasks').where('id', id).update({
-        status: 'todo',
-        completed_at: null,
-    });
-
-    const task = await DB.table('tasks').where('id', id).first();
+    const task = await findOwnedTask(id, req.user.id);
     res.json({ data: task });
 }));
 
 // DELETE /api/v1/tasks/:id
 router.delete('/:id', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const existing = await DB.table('tasks').where('id', id).first();
+    await findOwnedTask(id, req.user.id);
 
-    if (!existing) throw httpError(404, 'Task not found.');
+    await DB.table('tasks')
+        .where('id', id)
+        .where('user_id', req.user.id)
+        .delete();
 
-    await DB.table('tasks').where('id', id).delete();
     res.status(204).end();
 }));
 
