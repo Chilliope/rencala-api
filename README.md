@@ -6,8 +6,8 @@ Built with Express.js, MySQL, and [SchemaKit](https://github.com/Chilliope/schem
 
 ## Features
 
-- GitHub-only authentication with OAuth state validation and a single-use login ticket.
-- GitHub profile identity: username and avatar.
+- Google-only authentication with OAuth state validation and a single-use login ticket.
+- Optional GitHub profile connection: username and avatar.
 - Separate notification email with one-time email verification.
 - Opt-in email notifications for friend requests and incoming messages.
 - User search and mutual friend requests (send, accept, reject, remove).
@@ -73,26 +73,30 @@ TOKEN_TTL_DAYS=30
 
 Never commit `.env` or OAuth/SMTP secrets.
 
-### 4. Create a GitHub OAuth App
+### 4. Create a Google OAuth Client
 
-In your GitHub account, create an OAuth App for local development. Use these values:
+In Google Cloud Console, create an OAuth 2.0 Client ID with application type **Web application**. Add this authorized redirect URI:
 
 | Setting | Local value |
 | --- | --- |
-| Homepage URL | `http://localhost:5173` |
-| Authorization callback URL | `http://localhost:3000/api/v1/auth/github/callback` |
+| Authorized redirect URI | `http://localhost:3000/api/v1/auth/google/callback` |
 
-Copy the Client ID and Client Secret into the API `.env`:
+Copy the Google Client ID and Client Secret into the API `.env`:
 
 ```env
+GOOGLE_CLIENT_ID=your_google_client_id
+GOOGLE_CLIENT_SECRET=your_google_client_secret
+GOOGLE_CALLBACK_URL=http://localhost:3000/api/v1/auth/google/callback
+
+# Optional GitHub profile connection (not used for login)
 GITHUB_CLIENT_ID=your_github_client_id
 GITHUB_CLIENT_SECRET=your_github_client_secret
-GITHUB_CALLBACK_URL=http://localhost:3000/api/v1/auth/github/callback
+GITHUB_CALLBACK_URL=http://localhost:3000/api/v1/auth/github/connect/callback
 ```
 
-Rencala requests `read:user` and `user:email`. Sign-in requires at least one verified email address on the GitHub account.
+Rencala requests `openid email profile`. Sign-in requires a verified Google email address.
 
-For a deployed environment, use HTTPS URLs and set `COOKIE_SECURE=true`. The callback URL registered at GitHub must exactly match `GITHUB_CALLBACK_URL`.
+For a deployed environment, use HTTPS URLs and set `COOKIE_SECURE=true`. The Google redirect URI must exactly match `GOOGLE_CALLBACK_URL`.
 
 ### 5. Configure notification email (optional)
 
@@ -127,19 +131,22 @@ The API listens at `http://localhost:3000` by default.
 
 ## Authentication
 
-Password registration and password login are disabled. The only sign-in option is GitHub OAuth.
+Password registration and password login are disabled. The only sign-in option is Google OAuth. GitHub can be linked later from Profile.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| GET | `/api/v1/auth/github` | Start GitHub OAuth |
-| GET | `/api/v1/auth/github/callback` | GitHub callback handled by the API |
+| GET | `/api/v1/auth/google` | Start Google OAuth |
+| GET | `/api/v1/auth/google/callback` | Google callback handled by the API |
 | POST | `/api/v1/auth/exchange` | Exchange one-time login ticket for API token |
+| POST | `/api/v1/auth/github/connect` | Start authenticated GitHub profile connection |
+| GET | `/api/v1/auth/github/connect/callback` | GitHub connection callback |
+| DELETE | `/api/v1/auth/github/connect` | Disconnect the linked GitHub account |
 | GET | `/api/v1/auth/me` | Current user |
 | POST | `/api/v1/auth/logout` | Revoke current session |
 | POST | `/api/v1/auth/logout-all` | Revoke all user sessions |
 | GET | `/api/v1/auth/verify-notification-email` | Verify a notification email using its one-time link |
 
-The OAuth flow uses a random `state` value, an HttpOnly SameSite cookie, a database-backed state record, and a short-lived single-use login ticket. The GitHub access token is not returned to the frontend. The API stores its own random bearer token as a SHA-256 hash in `auth_tokens`.
+Google sign-in uses a random `state` value, an HttpOnly SameSite cookie, a database-backed state record, and a short-lived single-use login ticket. The Google token is used server-side to fetch the verified OpenID Connect profile and is not returned to the frontend. The API stores its own random bearer token as a SHA-256 hash in `auth_tokens`. GitHub linking is a separate authenticated flow and requests only `read:user`.
 
 The API bearer token expires after `TOKEN_TTL_DAYS` (default 30 days). Only the token hash is stored in the database.
 
@@ -148,10 +155,10 @@ The API bearer token expires after `TOKEN_TTL_DAYS` (default 30 days). Only the 
 The frontend starts OAuth by navigating the browser to:
 
 ```text
-http://localhost:3000/api/v1/auth/github
+http://localhost:3000/api/v1/auth/google
 ```
 
-GitHub sends the browser back to the API. After successful verification, the API redirects to the frontend callback with a short-lived `ticket`. The frontend exchanges that ticket using:
+Google sends the browser back to the API. After successful verification, the API redirects to the frontend callback with a short-lived `ticket`. The frontend exchanges that ticket using:
 
 ```http
 POST /api/v1/auth/exchange
@@ -171,7 +178,7 @@ The exchange response contains the Rencala user profile and the API access token
 | GET | `/api/v1/profile` | View profile and notification settings |
 | PATCH | `/api/v1/profile` | Update display name, notification email, or notification preference |
 
-The GitHub email is the account identity. The optional `notification_email` is a separate address.
+The verified Google email is the account identity. The optional `notification_email` is a separate address.
 
 A notification email must be verified through a single-use link before `email_notifications_enabled` can be set to `true`. Changing the notification email resets verification and disables notifications until the new address is verified.
 
@@ -179,7 +186,7 @@ Email notifications are currently sent for:
 - A new friend request.
 - A new chat message.
 
-The API does not send messages to the GitHub account email unless the user separately adds that address as their notification email and verifies it.
+The API does not send messages to the Google account email unless the user separately adds that address as their notification email and verifies it.
 
 ## Friends
 
@@ -268,10 +275,10 @@ Deleting a schedule sets linked tasks' `schedule_id` to `NULL`; it does not dele
 
 ## Development seeder
 
-The demo seeder targets an existing GitHub-linked account. First sign in to Rencala with GitHub, then set:
+The demo seeder targets an existing Google-linked account. First sign in to Rencala with Google, then set:
 
 ```env
-SEED_GITHUB_USERNAME=your_github_username
+SEED_GOOGLE_EMAIL=your_google_email
 ```
 
 Run:
@@ -294,8 +301,9 @@ The seeder creates sample schedules and tasks for that account without creating 
 | `006_create_github_oauth_tables.js` | OAuth state and one-time login tickets |
 | `007_create_friends_and_chat_tables.js` | Friend requests, conversations, and messages |
 | `008_github_only_and_notification_verification.js` | Nullable legacy credentials and notification email verification |
+| `009_add_google_identity_and_github_links.js` | Google sign-in identity, optional GitHub link state, and legacy GitHub avatar preservation |
 
-Existing users are linked to GitHub by matching their verified GitHub email address. Review account data and back up the database before applying these migrations to an existing installation.
+Existing accounts can be matched to a Google identity by their verified Google email address. Existing GitHub identity fields are preserved as already-linked profile connections. Back up the database before applying migrations to an existing installation.
 
 ## Testing
 
@@ -315,7 +323,7 @@ The GitHub Actions workflow runs migrations and the integration tests against My
 
 ## Security notes
 
-- Keep GitHub client secrets and SMTP credentials in the API `.env`; never expose them through Vite's `VITE_*` variables.
+- Keep Google/GitHub client secrets and SMTP credentials in the API `.env`; never expose them through Vite's `VITE_*` variables.
 - OAuth state and login tickets are random, expiring, and single-use.
 - Notification email verification links are also single-use and expire after 30 minutes.
 - The API checks accepted friendship for every message read and send.
