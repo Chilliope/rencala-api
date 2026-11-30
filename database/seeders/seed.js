@@ -7,20 +7,20 @@ function mysqlDateTime(date) {
 }
 
 async function seed() {
-    const githubUsername = process.env.SEED_GITHUB_USERNAME?.trim();
+    const googleEmail = process.env.SEED_GOOGLE_EMAIL?.trim().toLowerCase();
 
-    if (!githubUsername) {
-        throw new Error('Set SEED_GITHUB_USERNAME to an existing GitHub-linked Rencala account first.');
+    if (!googleEmail) {
+        throw new Error('Set SEED_GOOGLE_EMAIL to an existing Google-linked Rencala account first.');
     }
 
     await Database.connect(config.database);
 
     const user = await DB.table('users')
-        .where('github_username', githubUsername)
+        .where('email', googleEmail)
         .first();
 
     if (!user) {
-        throw new Error('No GitHub-linked account found for SEED_GITHUB_USERNAME. Sign in with GitHub first.');
+        throw new Error('No Google-linked account found for SEED_GOOGLE_EMAIL. Sign in with Google first.');
     }
 
     const tomorrow = new Date();
@@ -81,7 +81,7 @@ async function seed() {
         }
     }
 
-    console.log(`Seeder completed for GitHub account @${githubUsername}.`);
+    console.log(`Seeder completed for Google account ${googleEmail}.`);
 }
 
 seed()
