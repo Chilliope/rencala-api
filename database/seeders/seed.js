@@ -1,61 +1,26 @@
 import 'dotenv/config';
 import { Database, DB } from 'schemakit';
-import bcrypt from 'bcryptjs';
 import config from '../../schemakit.config.js';
-
-function requiredEnv(name, fallback) {
-    const value = process.env[name] ?? fallback;
-
-    if (!value) {
-        throw new Error(`${name} is required.`);
-    }
-
-    return value;
-}
 
 function mysqlDateTime(date) {
     return date.toISOString().slice(0, 19).replace('T', ' ');
 }
 
 async function seed() {
-    const name = requiredEnv('SEED_USER_NAME', 'Rencala Demo').trim();
-    const email = requiredEnv('SEED_USER_EMAIL', 'demo@rencala.local').trim().toLowerCase();
-    const password = requiredEnv('SEED_USER_PASSWORD');
+    const githubUsername = process.env.SEED_GITHUB_USERNAME?.trim();
 
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 190) {
-        throw new Error('SEED_USER_EMAIL must be a valid email address (max 190 characters).');
-    }
-
-    const passwordBytes = Buffer.byteLength(password, 'utf8');
-
-    if (passwordBytes < 12 || passwordBytes > 72) {
-        throw new Error('SEED_USER_PASSWORD must contain 12 to 72 UTF-8 bytes.');
-    }
-
-    const rounds = Number(process.env.BCRYPT_ROUNDS ?? 12);
-
-    if (!Number.isSafeInteger(rounds) || rounds < 10 || rounds > 14) {
-        throw new Error('BCRYPT_ROUNDS must be an integer between 10 and 14.');
+    if (!githubUsername) {
+        throw new Error('Set SEED_GITHUB_USERNAME to an existing GitHub-linked Rencala account first.');
     }
 
     await Database.connect(config.database);
 
-    const passwordHash = await bcrypt.hash(password, rounds);
-    let user = await DB.table('users').where('email', email).first();
+    const user = await DB.table('users')
+        .where('github_username', githubUsername)
+        .first();
 
-    if (user) {
-        await DB.table('users')
-            .where('id', user.id)
-            .update({ name, password_hash: passwordHash });
-        console.log(`Updated demo account: ${email}`);
-    } else {
-        const result = await DB.table('users').insert({
-            name,
-            email,
-            password_hash: passwordHash,
-        });
-        user = { id: result.insertId };
-        console.log(`Created demo account: ${email}`);
+    if (!user) {
+        throw new Error('No GitHub-linked account found for SEED_GITHUB_USERNAME. Sign in with GitHub first.');
     }
 
     const tomorrow = new Date();
@@ -80,7 +45,6 @@ async function seed() {
             all_day: false,
             location: 'Workspace',
         });
-
         schedule = { id: result.insertId };
         console.log('Created sample schedule.');
     }
@@ -113,12 +77,11 @@ async function seed() {
                 status: 'todo',
                 schedule_id: schedule.id,
             });
-
             console.log(`Created sample task: ${sample.title}`);
         }
     }
 
-    console.log('Seeder completed. Log in with SEED_USER_EMAIL and SEED_USER_PASSWORD.');
+    console.log(`Seeder completed for GitHub account @${githubUsername}.`);
 }
 
 seed()
