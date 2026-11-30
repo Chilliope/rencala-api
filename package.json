@@ -1,0 +1,25 @@
+{
+  "name": "rencala-api",
+  "version": "1.0.0",
+  "private": true,
+  "description": "REST API for task and schedule management, built with Express.js and SchemaKit.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "db:make": "schemakit make:migration",
+    "db:migrate": "schemakit migrate",
+    "db:rollback": "schemakit rollback",
+    "db:status": "schemakit status"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "dotenv": "^16.5.0",
+    "express": "^5.1.0",
+    "helmet": "^8.1.0",
+    "schemakit": "github:Chilliope/schemakit#master"
+  }
+}
