@@ -22,6 +22,7 @@ REST API for **Rencala**, a schedule planner and to-do list application. Built w
 - SchemaKit (Git dependency)
 - dotenv
 - Helmet
+- CORS for browser-based frontend applications
 
 ## Getting started
 
@@ -61,6 +62,9 @@ DB_USER=root
 DB_PASSWORD=
 DB_NAME=rencala
 DB_CONNECTION_LIMIT=10
+
+# Vite development frontend origins (comma-separated)
+CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173
 ```
 
 Do not commit `.env`.
@@ -138,6 +142,103 @@ Base URL: `/api/v1`
 | PATCH | `/api/v1/schedules/:id` | Update a schedule |
 | DELETE | `/api/v1/schedules/:id` | Delete a schedule |
 
+
+## Frontend integration (React + Axios)
+
+The API allows these Vite development origins by default:
+
+- `http://localhost:5173`
+- `http://127.0.0.1:5173`
+
+The allowed browser origins are configurable through `CORS_ORIGIN`, as a comma-separated list with no trailing slash. For example, when the frontend runs at `http://localhost:5174`, add that exact origin to `.env`:
+
+```env
+CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174
+```
+
+Restart the API after changing the environment variable. CORS permits `GET`, `POST`, `PATCH`, `DELETE`, and preflight `OPTIONS` requests, including the `Authorization` header used by Bearer tokens. This API uses Bearer tokens in the Authorization header; it does not use cookie-based authentication.
+
+Install Axios in the React application:
+
+```bash
+npm install axios
+```
+
+Create `src/lib/api.js` in the frontend:
+
+```js
+import axios from 'axios';
+
+const api = axios.create({
+    baseURL: import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1',
+    headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+    },
+});
+
+api.interceptors.request.use(config => {
+    const token = sessionStorage.getItem('rencala_access_token');
+
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
+    }
+
+    return config;
+});
+
+export default api;
+```
+
+Add the optional frontend `.env` variable:
+
+```env
+VITE_API_URL=http://localhost:3000/api/v1
+```
+
+Login from a React component or auth service:
+
+```js
+import api from './lib/api';
+
+export async function login(email, password) {
+    const response = await api.post('/auth/login', { email, password });
+    const { access_token, user } = response.data.data;
+
+    sessionStorage.setItem('rencala_access_token', access_token);
+
+    return user;
+}
+
+export async function getCurrentUser() {
+    const response = await api.get('/auth/me');
+    return response.data.data.user;
+}
+
+export async function logout() {
+    try {
+        await api.post('/auth/logout');
+    } finally {
+        sessionStorage.removeItem('rencala_access_token');
+    }
+}
+```
+
+`sessionStorage` is shown for a simple development integration and is cleared when the browser tab session ends. Browser storage is accessible to JavaScript, so it is exposed if the frontend has an XSS vulnerability. For a public production application, consider moving to a carefully configured HttpOnly, Secure, SameSite cookie session design, alongside CSRF protections, rather than treating browser storage as a high-security token vault.
+
+Example task request after login:
+
+```js
+const response = await api.get('/tasks', {
+    params: {
+        status: 'todo',
+        page: 1,
+        per_page: 20,
+    },
+});
+
+console.log(response.data.data);
+```
 
 ## Authentication
 
