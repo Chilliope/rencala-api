@@ -77,15 +77,13 @@ router.post('/login', asyncHandler(async (req, res) => {
 
     const email = normalizeEmail(req.body.email);
 
-    if (typeof req.body.password !== 'string' || req.body.password.length === 0) {
-        throw httpError(422, 'password is required.');
-    }
+    const password = validatePassword(req.body.password);
 
     const user = await DB.table('users')
         .where('email', email)
         .first();
 
-    if (!user || !(await verifyPassword(req.body.password, user.password_hash))) {
+    if (!user || !(await verifyPassword(password, user.password_hash))) {
         throw httpError(401, 'The email or password is incorrect.');
     }
 
