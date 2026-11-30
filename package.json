@@ -1,6 +1,6 @@
 {
   "name": "rencala-api",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "private": true,
   "description": "REST API for task and schedule management, built with Express.js and SchemaKit.",
   "type": "module",
@@ -25,6 +25,7 @@
     "express": "^5.1.0",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.1.0",
-    "schemakit": "github:Chilliope/schemakit#master"
+    "schemakit": "github:Chilliope/schemakit#master",
+    "nodemailer": "^10.6.1"
   }
 }
