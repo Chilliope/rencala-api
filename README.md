@@ -367,9 +367,27 @@ Common status codes: `400` invalid input, `404` missing route or resource, `409`
 
 ## Database design
 
+### `users`
+
+- `id`
+- `name`
+- `email` (unique)
+- `password_hash` (bcrypt hash)
+- `created_at`, `updated_at`
+
+### `auth_tokens`
+
+- `id`
+- `user_id` (foreign key to `users.id`)
+- `token_hash` (unique SHA-256 hash; raw token is not stored)
+- `expires_at`
+- `last_used_at`
+- `created_at`, `updated_at`
+
 ### `schedules`
 
 - `id`
+- `user_id` (nullable foreign key to `users.id`)
 - `title`
 - `description`
 - `starts_at`
@@ -381,6 +399,7 @@ Common status codes: `400` invalid input, `404` missing route or resource, `409`
 ### `tasks`
 
 - `id`
+- `user_id` (nullable foreign key to `users.id`)
 - `title`
 - `description`
 - `status`
@@ -397,14 +416,22 @@ rencala-api/
 ├── database/
 │   └── migrations/
 │       ├── 001_create_schedules.js
-│       └── 002_create_tasks.js
+│       ├── 002_create_tasks.js
+│       ├── 003_create_users_and_auth_tokens.js
+│       └── 004_add_user_ownership.js
+│   └── seeders/
+│       └── seed.js
 ├── src/
 │   ├── middleware/
+│   │   ├── auth.js
 │   │   └── error-handler.js
 │   ├── routes/
+│   │   ├── auth.js
 │   │   ├── index.js
 │   │   ├── schedules.js
 │   │   └── tasks.js
+│   ├── services/
+│   │   └── auth.js
 │   ├── utils/
 │   │   └── http.js
 │   ├── app.js
