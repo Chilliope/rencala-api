@@ -75,8 +75,9 @@ export async function authenticateToken(token) {
 
     const user = await DB.table('users')
         .select(
-            'id', 'name', 'email', 'github_id', 'github_username',
-            'avatar_url', 'notification_email', 'notification_email_verified_at',
+            'id', 'name', 'email', 'google_id', 'google_picture_url',
+            'github_id', 'github_username', 'github_avatar_url', 'avatar_url',
+            'notification_email', 'notification_email_verified_at',
             'email_notifications_enabled', 'created_at', 'updated_at'
         )
         .where('id', session.user_id)

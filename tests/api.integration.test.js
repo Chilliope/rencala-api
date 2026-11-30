@@ -12,16 +12,22 @@ const suffix = randomUUID();
 const userA = {
     name: 'Rencala Test One',
     email: `rencala-one-${suffix}@example.test`,
-    github_id: Date.now() * 1000 + 101,
-    github_username: `rencala-one-${suffix.slice(0, 8)}`,
-    avatar_url: 'https://avatars.githubusercontent.com/u/10001?v=4',
+    google_id: `google-one-${suffix}`,
+    google_picture_url: 'https://lh3.googleusercontent.com/a/test-one',
+    avatar_url: 'https://lh3.googleusercontent.com/a/test-one',
+    github_id: null,
+    github_username: null,
+    github_avatar_url: null,
 };
 const userB = {
     name: 'Rencala Friend User',
     email: `rencala-two-${suffix}@example.test`,
-    github_id: Date.now() * 1000 + 202,
-    github_username: `rencala-two-${suffix.slice(0, 8)}`,
-    avatar_url: 'https://avatars.githubusercontent.com/u/10002?v=4',
+    google_id: `google-two-${suffix}`,
+    google_picture_url: 'https://lh3.googleusercontent.com/a/test-two',
+    avatar_url: 'https://lh3.googleusercontent.com/a/test-two',
+    github_id: null,
+    github_username: null,
+    github_avatar_url: null,
 };
 
 let server;
@@ -31,10 +37,11 @@ let accountB;
 let tokenA;
 let tokenB;
 
-async function request(path, { method = 'GET', token, body } = {}) {
+async function request(path, { method = 'GET', token, body, cookie } = {}) {
     const headers = {};
     if (body !== undefined) headers['content-type'] = 'application/json';
     if (token) headers.authorization = `Bearer ${token}`;
+    if (cookie) headers.cookie = cookie;
 
     const response = await fetch(`${baseUrl}${path}`, {
         method,
@@ -101,25 +108,32 @@ after(async () => {
     }
 });
 
-test('GitHub-only authentication and browser OAuth entry', async () => {
-    const preflight = await fetch(`${baseUrl}/api/v1/auth/github`, {
+test('Google-only authentication and optional GitHub connection', async () => {
+    const preflight = await fetch(`${baseUrl}/api/v1/auth/google`, {
         method: 'OPTIONS',
         headers: {
             Origin: 'http://localhost:5173',
             'Access-Control-Request-Method': 'GET',
-            'Access-Control-Request-Headers': 'authorization',
         },
     });
     assert.equal(preflight.status, 204);
     assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(preflight.headers.get('access-control-allow-credentials'), 'true');
 
-    const oauthStart = await request('/api/v1/auth/github');
+    const oauthStart = await request('/api/v1/auth/google');
     assert.equal(oauthStart.response.status, 302);
-    assert.match(oauthStart.response.headers.get('location'), /^https:\/\/github\.com\/login\/oauth\/authorize/);
+    assert.match(oauthStart.response.headers.get('location'), /^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+    assert.match(oauthStart.response.headers.get('location'), /scope=openid\+email\+profile/);
     assert.match(oauthStart.response.headers.get('set-cookie'), /HttpOnly/);
     assert.match(oauthStart.response.headers.get('set-cookie'), /SameSite=Lax/);
 
-    const blockedOrigin = await fetch(`${baseUrl}/api/v1/auth/github`, {
+    const linkStart = await request('/api/v1/auth/github/connect', { method: 'POST', token: tokenA });
+    assert.equal(linkStart.response.status, 200);
+    assert.match(linkStart.payload.data.authorization_url, /^https:\/\/github\.com\/login\/oauth\/authorize/);
+    assert.match(linkStart.payload.data.authorization_url, /scope=read%3Auser/);
+    assert.match(linkStart.response.headers.get('set-cookie'), /HttpOnly/);
+
+    const blockedOrigin = await fetch(`${baseUrl}/api/v1/auth/google`, {
         method: 'OPTIONS',
         headers: {
             Origin: 'https://untrusted.example',
@@ -142,8 +156,13 @@ test('GitHub-only authentication and browser OAuth entry', async () => {
 
     const me = await request('/api/v1/auth/me', { token: tokenA });
     assert.equal(me.response.status, 200);
-    assert.equal(me.payload.data.user.github_username, userA.github_username);
-    assert.equal(me.payload.data.user.avatar_url, userA.avatar_url);
+    assert.equal(me.payload.data.user.google_id, userA.google_id);
+    assert.equal(me.payload.data.user.avatar_url, userA.google_picture_url);
+    assert.equal(me.payload.data.user.github_connected, false);
+
+    const profile = await request('/api/v1/profile', { token: tokenA });
+    assert.equal(profile.response.status, 200);
+    assert.equal(profile.payload.data.github_connected, false);
 
     const unauthenticated = await request('/api/v1/friends');
     assert.equal(unauthenticated.response.status, 401);

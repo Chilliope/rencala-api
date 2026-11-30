@@ -12,8 +12,9 @@ const router = Router();
 router.get('/', (req, res) => {
     res.json({
         name: 'Rencala API',
-        version: '1.2.0',
-        authentication: 'GitHub OAuth',
+        version: '1.3.0',
+        authentication: 'Google OAuth',
+        integrations: ['GitHub profile connection'],
         resources: {
             auth: '/api/v1/auth',
             profile: '/api/v1/profile',
@@ -26,8 +27,6 @@ router.get('/', (req, res) => {
 });
 
 router.use('/auth', authRouter);
-
-// Every personal resource below this line requires a valid Bearer token.
 router.use(authRequired);
 router.use('/profile', profileRouter);
 router.use('/friends', friendsRouter);

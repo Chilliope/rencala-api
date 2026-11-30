@@ -13,8 +13,8 @@ export async function authRequired(req, res, next) {
         const token = match[1];
         const authenticated = await authenticateToken(token);
 
-        if (!authenticated || !authenticated.user.github_id) {
-            return res.status(401).json({ error: { message: 'The session is invalid. Sign in with GitHub again.' } });
+        if (!authenticated || !authenticated.user.google_id) {
+            return res.status(401).json({ error: { message: 'The session is invalid. Sign in with Google again.' } });
         }
 
         req.user = authenticated.user;

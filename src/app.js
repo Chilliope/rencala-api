@@ -22,13 +22,12 @@ app.use(helmet());
 
 app.use(cors({
     origin(origin, callback) {
-        // Requests from tools and server-to-server clients may not send Origin.
         if (!origin || allowedOrigins.has(origin)) {
             return callback(null, true);
         }
-
         return callback(null, false);
     },
+    credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
     maxAge: 86400,
@@ -50,7 +49,6 @@ const authLimiter = rateLimit({
 
 app.get('/health', asyncHandler(async (req, res) => {
     await Database.query('SELECT 1 AS ok');
-
     res.json({
         status: 'ok',
         database: 'connected',
