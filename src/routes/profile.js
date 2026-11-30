@@ -81,6 +81,7 @@ router.patch('/', asyncHandler(async (req, res) => {
                 const sent = await sendEmail({ to: nextEmail, ...message });
 
                 if (!sent && process.env.NODE_ENV === 'production') {
+                    await DB.table('notification_email_tokens').where('user_id', req.user.id).delete();
                     throw httpError(503, 'Email delivery is not configured or is temporarily unavailable. Configure SMTP before adding a notification email.');
                 }
             }
