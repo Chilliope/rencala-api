@@ -180,10 +180,8 @@ export async function handleGithubCallback(req, res) {
         const tokenData = await tokenResponse.json();
         if (!tokenData.access_token) throw new Error('GitHub did not return an access token.');
 
-        const [profile, email] = await Promise.all([
-            githubFetch('https://api.github.com/user', tokenData.access_token),
-            verifiedPrimaryEmail(tokenData.access_token, { email: null }),
-        ]);
+        const profile = await githubFetch('https://api.github.com/user', tokenData.access_token);
+        const email = await verifiedPrimaryEmail(tokenData.access_token, profile);
 
         if (!profile.id || !profile.login || !email) {
             return frontendRedirect(res, { error: 'verified_github_email_required' });
@@ -212,23 +210,48 @@ export async function exchangeGithubTicket(req, res) {
         throw httpError(400, 'A valid one-time login ticket is required.');
     }
 
-    const result = await Database.execute(
-        'DELETE FROM oauth_login_tickets WHERE ticket_hash = ? AND expires_at > UTC_TIMESTAMP()',
-        [hashSecret(ticket)]
-    );
+    const ticketHash = hashSecret(ticket);
+    const userId = await Database.transaction(async trx => {
+        const rows = await trx.query(
+            'SELECT user_id FROM oauth_login_tickets WHERE ticket_hash = ? AND expires_at > UTC_TIMESTAMP() FOR UPDATE',
+            [ticketHash]
+        );
 
-    if (result.affectedRows !== 1) {
+        if (!rows.length) return null;
+
+        await trx.execute(
+            'DELETE FROM oauth_login_tickets WHERE ticket_hash = ?',
+            [ticketHash]
+        );
+
+        return rows[0].user_id;
+    });
+
+    if (!userId) {
         throw httpError(401, 'The GitHub sign-in ticket is invalid or expired.');
     }
 
-    // The ticket is consumed atomically before a new API token is issued.
-    const [ticketRow] = await Database.query(
-        'SELECT user_id FROM oauth_login_tickets WHERE ticket_hash = ?',
-        [hashSecret(ticket)]
-    );
+    const access = await issueToken(userId);
+    const user = await DB.table('users')
+        .select('id', 'name', 'email', 'github_username', 'avatar_url', 'notification_email', 'notification_email_verified_at', 'email_notifications_enabled')
+        .where('id', userId)
+        .first();
 
-    // The row was consumed above; resolve it from the one-time exchange table
-    // by using the user id captured in the atomic DELETE result is not possible.
-    // This function is replaced below by the atomic SELECT + guarded DELETE flow.
-    throw httpError(500, 'OAuth ticket exchange is temporarily unavailable.');
+    return res.json({
+        data: {
+            user: {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+                github_username: user.github_username,
+                avatar_url: user.avatar_url,
+                notification_email: user.notification_email,
+                notification_email_verified: Boolean(user.notification_email_verified_at),
+                email_notifications_enabled: Boolean(user.email_notifications_enabled),
+            },
+            access_token: access.token,
+            token_type: access.tokenType,
+            expires_at: access.expiresAt,
+        },
+    });
 }
