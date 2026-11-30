@@ -1,0 +1,63 @@
+name: Rencala API CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: rencala_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      PORT: 3000
+      DB_HOST: 127.0.0.1
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: root
+      DB_NAME: rencala_test
+      DB_CONNECTION_LIMIT: 10
+      TOKEN_TTL_DAYS: 1
+      BCRYPT_ROUNDS: 10
+      SEED_USER_NAME: Rencala CI
+      SEED_USER_EMAIL: rencala-ci@example.test
+      SEED_USER_PASSWORD: RencalaCISeedPassword123!
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run database migrations
+        run: npm run db:migrate
+
+      - name: Run seeder twice to verify idempotency
+        run: |
+          npm run db:seed
+          npm run db:seed
+
+      - name: Run API integration tests
+        run: npm test
