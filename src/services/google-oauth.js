@@ -33,7 +33,15 @@ function readStateCookie(req) {
         .split(';')
         .map(value => value.trim())
         .find(value => value.startsWith(COOKIE_NAME + '='));
-    return pair ? decodeURIComponent(pair.slice(COOKIE_NAME.length + 1)) : null;
+
+    if (!pair) return null;
+
+    try {
+        return decodeURIComponent(pair.slice(COOKIE_NAME.length + 1));
+    } catch {
+        // Treat malformed cookies as an invalid OAuth state instead of a server error.
+        return null;
+    }
 }
 
 function redirectToFrontend(res, params = {}) {
@@ -168,22 +176,29 @@ async function findOrCreateGoogleUser(profile) {
 }
 
 export async function handleGoogleCallback(req, res) {
-    res.setHeader('Set-Cookie', stateCookie('', 0));
-
-    const { code, state, error } = req.query;
-    if (error) return redirectToFrontend(res, { error: 'google_access_denied' });
-
-    const cookieState = readStateCookie(req);
-    if (
-        typeof code !== 'string' ||
-        typeof state !== 'string' ||
-        !cookieState ||
-        cookieState !== state
-    ) {
-        return redirectToFrontend(res, { error: 'invalid_google_oauth_state' });
-    }
+    let stage = 'parse_callback';
 
     try {
+        // Clear the short-lived state cookie on every callback outcome.
+        res.setHeader('Set-Cookie', stateCookie('', 0));
+
+        const { code, state, error } = req.query ?? {};
+        if (error) {
+            return redirectToFrontend(res, { error: 'google_access_denied' });
+        }
+
+        stage = 'validate_state';
+        const cookieState = readStateCookie(req);
+        if (
+            typeof code !== 'string' ||
+            typeof state !== 'string' ||
+            !cookieState ||
+            cookieState !== state
+        ) {
+            return redirectToFrontend(res, { error: 'invalid_google_oauth_state' });
+        }
+
+        stage = 'consume_state';
         const deleted = await Database.execute(
             'DELETE FROM google_oauth_states WHERE state_hash = ? AND expires_at > UTC_TIMESTAMP()',
             [hashSecret(state)]
@@ -193,10 +208,16 @@ export async function handleGoogleCallback(req, res) {
             return redirectToFrontend(res, { error: 'expired_google_oauth_state' });
         }
 
+        stage = 'exchange_authorization_code';
         const tokens = await exchangeAuthorizationCode(code);
+
+        stage = 'fetch_google_profile';
         const profile = await fetchGoogleUserInfo(tokens.access_token);
+
+        stage = 'resolve_user';
         const userId = await findOrCreateGoogleUser(profile);
 
+        stage = 'create_login_ticket';
         const ticket = randomBytes(32).toString('base64url');
         await DB.table('oauth_login_tickets').insert({
             user_id: userId,
@@ -209,15 +230,26 @@ export async function handleGoogleCallback(req, res) {
         const reason = [
             'google_email_not_verified',
             'google_account_conflict',
-        ].includes(error.message)
+        ].includes(error?.message)
             ? error.message
             : 'google_signin_failed';
 
-        if (reason === 'google_signin_failed') {
-            console.error('Google OAuth callback failed:', error.message);
+        // Never log authorization codes, state values, access tokens, or client secrets.
+        console.error(
+            `[Google OAuth] Callback failed during ${stage}: ${error?.message ?? 'Unknown error'}`
+        );
+        if (process.env.NODE_ENV !== 'production' && error?.stack) {
+            console.error(error.stack);
         }
 
-        return redirectToFrontend(res, { error: reason });
+        try {
+            return redirectToFrontend(res, { error: reason });
+        } catch (redirectError) {
+            console.error('[Google OAuth] Could not redirect to the frontend:', redirectError.message);
+            return res.status(500).json({
+                error: { message: 'Google sign-in could not be completed. Check the API configuration.' },
+            });
+        }
     }
 }
 
