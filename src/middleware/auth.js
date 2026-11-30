@@ -7,30 +7,23 @@ export async function authRequired(req, res, next) {
         const match = authorization.match(/^Bearer\s+([A-Za-z0-9_-]{40,})$/i);
 
         if (!match) {
-            return res.status(401).json({
-                error: { message: 'A valid Bearer token is required.' },
-            });
+            return res.status(401).json({ error: { message: 'A valid Bearer token is required.' } });
         }
 
         const token = match[1];
         const authenticated = await authenticateToken(token);
 
-        if (!authenticated) {
-            return res.status(401).json({
-                error: { message: 'The access token is invalid or expired.' },
-            });
+        if (!authenticated || !authenticated.user.github_id) {
+            return res.status(401).json({ error: { message: 'The session is invalid. Sign in with GitHub again.' } });
         }
 
         req.user = authenticated.user;
         req.authSession = authenticated.session;
         req.authToken = token;
 
-        // Update token activity without exposing the raw token in the database.
         await DB.table('auth_tokens')
             .where('id', authenticated.session.id)
-            .update({
-                last_used_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
-            });
+            .update({ last_used_at: new Date().toISOString().slice(0, 19).replace('T', ' ') });
 
         return next();
     } catch (error) {
