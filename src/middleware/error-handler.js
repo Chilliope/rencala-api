@@ -27,8 +27,11 @@ export function errorHandler(error, req, res, next) {
         message = 'Internal server error.';
     }
 
-    if (process.env.NODE_ENV !== 'production') {
-        console.error(error);
+    // Log server errors in every environment, but never include query parameters
+    // because OAuth callbacks contain short-lived authorization codes and state.
+    console.error(`[API ${statusCode}] ${req.method} ${req.path}: ${error.message}`);
+    if (process.env.NODE_ENV !== 'production' && error.stack) {
+        console.error(error.stack);
     }
 
     res.status(statusCode).json({
