@@ -127,6 +127,18 @@ test('Google-only authentication and optional GitHub connection', async () => {
     assert.match(oauthStart.response.headers.get('set-cookie'), /HttpOnly/);
     assert.match(oauthStart.response.headers.get('set-cookie'), /SameSite=Lax/);
 
+    // Malformed browser cookies must be handled as an invalid OAuth state,
+    // not escape the callback and become an unhelpful HTTP 500 response.
+    const malformedCookieCallback = await request(
+        '/api/v1/auth/google/callback?code=unused&state=unused',
+        { cookie: 'rencala_google_oauth=%' }
+    );
+    assert.equal(malformedCookieCallback.response.status, 302);
+    assert.match(
+        malformedCookieCallback.response.headers.get('location'),
+        /invalid_google_oauth_state/
+    );
+
     const linkStart = await request('/api/v1/auth/github/connect', { method: 'POST', token: tokenA });
     assert.equal(linkStart.response.status, 200);
     assert.match(linkStart.payload.data.authorization_url, /^https:\/\/github\.com\/login\/oauth\/authorize/);
