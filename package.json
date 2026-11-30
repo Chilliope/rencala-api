@@ -12,7 +12,8 @@
     "db:migrate": "schemakit migrate",
     "db:rollback": "schemakit rollback",
     "db:status": "schemakit status",
-    "db:seed": "node database/seeders/seed.js"
+    "db:seed": "node database/seeders/seed.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=20"
