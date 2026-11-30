@@ -1,7 +1,10 @@
 import { Router } from 'express';
-import { DB } from 'schemakit';
+import { createHash } from 'node:crypto';
+import { DB, Database } from 'schemakit';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, httpError } from '../utils/http.js';
+
+const FRONTEND_URL = (process.env.FRONTEND_URL ?? 'http://localhost:5173').replace(/\\/$/, '');
 import {
     startGithubOAuth,
     handleGithubCallback,
@@ -9,6 +12,35 @@ import {
 } from '../services/github-oauth.js';
 
 const router = Router();
+
+// Notification email links are single-use credentials; they do not require an app session.
+router.get('/verify-notification-email', asyncHandler(async (req, res) => {
+    const token = req.query.token;
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(token)) {
+        return res.redirect(FRONTEND_URL + '/app/profile?email_verification=invalid');
+    }
+
+    const tokenHash = createHash('sha256').update(token).digest('hex');
+    const userId = await Database.transaction(async trx => {
+        const rows = await trx.query(
+            'SELECT user_id FROM notification_email_tokens WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP() FOR UPDATE',
+            [tokenHash]
+        );
+        if (!rows.length) return null;
+        await trx.execute('DELETE FROM notification_email_tokens WHERE token_hash = ?', [tokenHash]);
+        return rows[0].user_id;
+    });
+
+    if (!userId) {
+        return res.redirect(FRONTEND_URL + '/app/profile?email_verification=expired');
+    }
+
+    await DB.table('users').where('id', userId).update({
+        notification_email_verified_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
+    });
+
+    return res.redirect(FRONTEND_URL + '/app/profile?email_verification=success');
+}));
 
 // GitHub is the only sign-in provider.
 router.get('/github', asyncHandler(startGithubOAuth));
