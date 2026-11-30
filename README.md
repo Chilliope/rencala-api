@@ -4,6 +4,9 @@ REST API for **Rencala**, a schedule planner and to-do list application. Built w
 
 ## Features
 
+- Authentication: registration, login, current-user profile, logout, and session revocation.
+- Password hashing with bcrypt and revocable, expiring Bearer tokens stored as SHA-256 hashes.
+- Per-user data isolation for tasks and schedules.
 - Task management: create, list, view, update, complete, reopen, and delete tasks.
 - Schedule management: create, list, view, update, and delete calendar events.
 - Pagination and query filters.
@@ -69,6 +72,14 @@ npm run db:status
 npm run db:migrate
 ```
 
+Create a demo account and sample planner data:
+
+```bash
+npm run db:seed
+```
+
+The seeder uses `SEED_USER_NAME`, `SEED_USER_EMAIL`, and `SEED_USER_PASSWORD` from `.env`. It can be run repeatedly without duplicating the demo schedule or sample tasks. The example credentials are for local testing only; change them before use and never use them in a public deployment.
+
 SchemaKit reads `schemakit.config.js` from the project root. Migration files are located in `database/migrations`.
 
 Create another migration:
@@ -109,6 +120,11 @@ Base URL: `/api/v1`
 | --- | --- | --- |
 | GET | `/health` | Check API and database health |
 | GET | `/api/v1` | API information and resource links |
+| POST | `/api/v1/auth/register` | Register an account |
+| POST | `/api/v1/auth/login` | Log in and issue a Bearer token |
+| GET | `/api/v1/auth/me` | Get the authenticated user |
+| POST | `/api/v1/auth/logout` | Revoke the current token |
+| POST | `/api/v1/auth/logout-all` | Revoke all tokens for the user |
 | GET | `/api/v1/tasks` | List tasks |
 | POST | `/api/v1/tasks` | Create a task |
 | GET | `/api/v1/tasks/:id` | Get one task |
@@ -121,6 +137,85 @@ Base URL: `/api/v1`
 | GET | `/api/v1/schedules/:id` | Get one schedule |
 | PATCH | `/api/v1/schedules/:id` | Update a schedule |
 | DELETE | `/api/v1/schedules/:id` | Delete a schedule |
+
+
+## Authentication
+
+Registration and login are rate-limited. Passwords are hashed with bcrypt; raw passwords are never stored. The API issues random, expiring Bearer tokens. Only SHA-256 hashes of tokens are stored in `auth_tokens`, so a database read does not reveal active raw tokens. The default token lifetime is 30 days and can be configured with `TOKEN_TTL_DAYS` (1–90 days).
+
+### Register
+
+`POST /api/v1/auth/register`
+
+```json
+{
+  "name": "Rencala User",
+  "email": "user@example.com",
+  "password": "UseAUniquePassword123!"
+}
+```
+
+Passwords must be between 12 and 72 UTF-8 bytes. Successful registration returns the user and an access token. Save the token securely; it is shown only when the token is issued.
+
+### Login
+
+`POST /api/v1/auth/login`
+
+```json
+{
+  "email": "user@example.com",
+  "password": "UseAUniquePassword123!"
+}
+```
+
+### Authenticated requests
+
+Send the access token in the HTTP Authorization header:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+Example:
+
+```http
+GET /api/v1/auth/me
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+### Logout and session revocation
+
+- `POST /api/v1/auth/logout` revokes the current token.
+- `POST /api/v1/auth/logout-all` revokes every token belonging to the authenticated user.
+
+Both endpoints require a valid Bearer token. Expired or revoked tokens receive HTTP 401.
+
+### Demo account
+
+Configure the seed account in `.env`:
+
+```env
+SEED_USER_NAME=Rencala Demo
+SEED_USER_EMAIL=demo@rencala.local
+SEED_USER_PASSWORD=ChangeThisPassword123!
+BCRYPT_ROUNDS=12
+TOKEN_TTL_DAYS=30
+```
+
+Then run:
+
+```bash
+npm run db:migrate
+npm run db:seed
+```
+
+Use the configured email and password with `POST /api/v1/auth/login`. The demo password above is intentionally an example only. Replace it in your local `.env`, and do not use it in a public environment.
+
+### User data isolation
+
+All task and schedule endpoints require authentication. Records created through the API are associated with the authenticated user's `user_id`. List, read, update, and delete operations are scoped to that user. A user cannot read or modify another user's task or schedule by guessing its ID.
+
+The ownership migration adds nullable `user_id` columns to existing task and schedule tables to avoid destructive changes to existing rows. Existing records with a null `user_id` are not visible through authenticated endpoints; assign them to the intended owner deliberately if migrating an existing dataset.
 
 ## Tasks
 
@@ -322,7 +417,8 @@ rencala-api/
 
 ## Notes
 
-- This initial API version does not include authentication or per-user data isolation. Do not expose it publicly with real user data until authentication and authorization are implemented.
+- This API includes token authentication and per-user task/schedule filtering, but it has not yet been security-audited or tested under production traffic.
+- Registration is intentionally open for this testing version. Add an invitation or verification policy before opening registration to the public.
 - Request bodies are validated by the API; client-side validation should not be treated as a security boundary.
 - SchemaKit provides SQL schema definitions and query execution. Express handles HTTP routing and request/response processing.
 - Keep secrets in `.env`; only `.env.example` belongs in Git.
