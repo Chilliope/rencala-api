@@ -28,6 +28,5 @@ export async function down(Schema) {
         Schema.table('users', table => {
             table.dropColumn('notification_email_verified_at');
         }),
-        'ALTER TABLE `users` MODIFY `email` VARCHAR(190) NOT NULL, MODIFY `password_hash` VARCHAR(255) NOT NULL;',
     ];
 }
