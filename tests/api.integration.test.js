@@ -91,6 +91,33 @@ after(async () => {
 });
 
 test('authentication, schedule/task CRUD, and user isolation', async () => {
+    // Browser preflight requests from the default Vite origin are allowed.
+    const preflight = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'OPTIONS',
+        headers: {
+            Origin: 'http://localhost:5173',
+            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': 'authorization,content-type',
+        },
+    });
+
+    assert.equal(preflight.status, 204);
+    assert.equal(
+        preflight.headers.get('access-control-allow-origin'),
+        'http://localhost:5173'
+    );
+
+    // An unrelated browser origin is not granted CORS access.
+    const blockedOrigin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+        method: 'OPTIONS',
+        headers: {
+            Origin: 'https://untrusted.example',
+            'Access-Control-Request-Method': 'POST',
+        },
+    });
+
+    assert.equal(blockedOrigin.headers.get('access-control-allow-origin'), null);
+
     // Protected resources reject requests without a token.
     const unauthenticated = await request('/api/v1/tasks');
     assert.equal(unauthenticated.response.status, 401);
