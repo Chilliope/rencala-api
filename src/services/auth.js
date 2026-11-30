@@ -15,33 +15,18 @@ if (!Number.isSafeInteger(BCRYPT_ROUNDS) || BCRYPT_ROUNDS < 10 || BCRYPT_ROUNDS 
 }
 
 export function normalizeEmail(value) {
-    if (typeof value !== 'string') {
-        throw httpError(422, 'email must be a valid email address.');
-    }
-
+    if (typeof value !== 'string') throw httpError(422, 'email must be a valid email address.');
     const email = value.trim().toLowerCase();
-
-    if (
-        email.length > 190 ||
-        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    ) {
+    if (email.length > 190 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         throw httpError(422, 'email must be a valid email address.');
     }
-
     return email;
 }
 
 export function validatePassword(value) {
-    if (typeof value !== 'string') {
-        throw httpError(422, 'password must be a string.');
-    }
-
+    if (typeof value !== 'string') throw httpError(422, 'password must be a string.');
     const bytes = Buffer.byteLength(value, 'utf8');
-
-    if (bytes < 12 || bytes > 72) {
-        throw httpError(422, 'password must contain 12 to 72 UTF-8 bytes.');
-    }
-
+    if (bytes < 12 || bytes > 72) throw httpError(422, 'password must contain 12 to 72 UTF-8 bytes.');
     return value;
 }
 
@@ -50,6 +35,7 @@ export async function hashPassword(password) {
 }
 
 export async function verifyPassword(password, passwordHash) {
+    if (!passwordHash) return false;
     return bcrypt.compare(password, passwordHash);
 }
 
@@ -72,11 +58,7 @@ export async function issueToken(userId) {
         expires_at: mysqlDateTime(expiresAt),
     });
 
-    return {
-        token,
-        tokenType: 'Bearer',
-        expiresAt: expiresAt.toISOString(),
-    };
+    return { token, tokenType: 'Bearer', expiresAt: expiresAt.toISOString() };
 }
 
 export async function authenticateToken(token) {
@@ -92,12 +74,15 @@ export async function authenticateToken(token) {
     if (!session) return null;
 
     const user = await DB.table('users')
-        .select('id', 'name', 'email', 'created_at', 'updated_at')
+        .select(
+            'id', 'name', 'email', 'github_id', 'github_username',
+            'avatar_url', 'notification_email', 'notification_email_verified_at',
+            'email_notifications_enabled', 'created_at', 'updated_at'
+        )
         .where('id', session.user_id)
         .first();
 
     if (!user) return null;
-
     return { session, user };
 }
 
