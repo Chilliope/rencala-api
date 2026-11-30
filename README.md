@@ -1,28 +1,30 @@
 # Rencala API
 
-REST API for **Rencala**, a schedule planner and to-do list application. Built with Express.js, MySQL, and [SchemaKit](https://github.com/Chilliope/schemakit).
+The backend for **Rencala**, a personal planner for tasks, schedules, friends, and one-to-one chat.
+
+Built with Express.js, MySQL, and [SchemaKit](https://github.com/Chilliope/schemakit).
 
 ## Features
 
-- Authentication: registration, login, current-user profile, logout, and session revocation.
-- Password hashing with bcrypt and revocable, expiring Bearer tokens stored as SHA-256 hashes.
-- Per-user data isolation for tasks and schedules.
-- Task management: create, list, view, update, complete, reopen, and delete tasks.
-- Schedule management: create, list, view, update, and delete calendar events.
-- Pagination and query filters.
-- MySQL schema migrations managed by SchemaKit.
-- Input validation and centralized API error responses.
-- Health endpoint for service and database checks.
+- GitHub-only authentication with OAuth state validation and a single-use login ticket.
+- GitHub profile identity: username and avatar.
+- Separate notification email with one-time email verification.
+- Opt-in email notifications for friend requests and incoming messages.
+- User search and mutual friend requests (send, accept, reject, remove).
+- One-to-one conversations that are available only to accepted friends.
+- Task CRUD, status changes, priorities, filters, and pagination.
+- Schedule CRUD, date filtering, and task-to-schedule linking.
+- MySQL migrations through SchemaKit.
+- API input validation, centralized errors, CORS, Helmet, and auth rate limiting.
 
-## Stack
+## Stack and requirements
 
 - Node.js 20+
 - Express 5
-- MySQL
-- SchemaKit (Git dependency)
-- dotenv
-- Helmet
-- CORS for browser-based frontend applications
+- MySQL 8+
+- SchemaKit
+- Nodemailer (SMTP notifications)
+- npm
 
 ## Getting started
 
@@ -34,9 +36,7 @@ cd rencala-api
 npm install
 ```
 
-### 2. Create the database
-
-Create an empty MySQL database:
+### 2. Create a MySQL database
 
 ```sql
 CREATE DATABASE rencala;
@@ -44,17 +44,22 @@ CREATE DATABASE rencala;
 
 ### 3. Configure environment
 
-Copy the example file:
+Copy the example environment file:
 
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` with your local MySQL credentials:
+Set your database values and the public application URLs:
 
 ```env
 NODE_ENV=development
 PORT=3000
+
+FRONTEND_URL=http://localhost:5173
+PUBLIC_API_URL=http://localhost:3000
+COOKIE_SECURE=false
+CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173
 
 DB_HOST=127.0.0.1
 DB_PORT=3306
@@ -63,493 +68,259 @@ DB_PASSWORD=
 DB_NAME=rencala
 DB_CONNECTION_LIMIT=10
 
-# Vite development frontend origins (comma-separated)
-CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173
+TOKEN_TTL_DAYS=30
 ```
 
-Do not commit `.env`.
+Never commit `.env` or OAuth/SMTP secrets.
 
-### 4. Run migrations
+### 4. Create a GitHub OAuth App
+
+In your GitHub account, create an OAuth App for local development. Use these values:
+
+| Setting | Local value |
+| --- | --- |
+| Homepage URL | `http://localhost:5173` |
+| Authorization callback URL | `http://localhost:3000/api/v1/auth/github/callback` |
+
+Copy the Client ID and Client Secret into the API `.env`:
+
+```env
+GITHUB_CLIENT_ID=your_github_client_id
+GITHUB_CLIENT_SECRET=your_github_client_secret
+GITHUB_CALLBACK_URL=http://localhost:3000/api/v1/auth/github/callback
+```
+
+Rencala requests `read:user` and `user:email`. Sign-in requires at least one verified email address on the GitHub account.
+
+For a deployed environment, use HTTPS URLs and set `COOKIE_SECURE=true`. The callback URL registered at GitHub must exactly match `GITHUB_CALLBACK_URL`.
+
+### 5. Configure notification email (optional)
+
+Email notifications are disabled until a user adds a notification email, verifies it, and turns notifications on in their profile.
+
+Configure SMTP in `.env`:
+
+```env
+SMTP_HOST=smtp.example.com
+SMTP_PORT=587
+SMTP_USER=your_smtp_username
+SMTP_PASSWORD=your_smtp_password
+SMTP_FROM=Rencala <notifications@example.com>
+```
+
+Without SMTP, development mode returns a one-time verification URL in the profile API response so the flow can be tested locally. Production mode requires successful SMTP delivery before a notification email is accepted.
+
+### 6. Run migrations
 
 ```bash
 npm run db:status
 npm run db:migrate
 ```
 
-Create a demo account and sample planner data:
-
-```bash
-npm run db:seed
-```
-
-The seeder uses `SEED_USER_NAME`, `SEED_USER_EMAIL`, and `SEED_USER_PASSWORD` from `.env`. It can be run repeatedly without duplicating the demo schedule or sample tasks. The example credentials are for local testing only; change them before use and never use them in a public deployment.
-
-SchemaKit reads `schemakit.config.js` from the project root. Migration files are located in `database/migrations`.
-
-Create another migration:
-
-```bash
-npm run db:make -- add_task_field
-```
-
-Rollback the latest migration batch:
-
-```bash
-npm run db:rollback
-```
-
-> **Warning:** Rollback executes the `down()` methods from the most recently applied batch. Back up important data before running it.
-
-### 5. Start the API
-
-Development mode:
+### 7. Start the API
 
 ```bash
 npm run dev
 ```
 
-Normal start:
-
-```bash
-npm start
-```
-
-The API listens on `http://localhost:3000` by default.
-
-## API overview
-
-Base URL: `/api/v1`
-
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| GET | `/health` | Check API and database health |
-| GET | `/api/v1` | API information and resource links |
-| POST | `/api/v1/auth/register` | Register an account |
-| POST | `/api/v1/auth/login` | Log in and issue a Bearer token |
-| GET | `/api/v1/auth/me` | Get the authenticated user |
-| POST | `/api/v1/auth/logout` | Revoke the current token |
-| POST | `/api/v1/auth/logout-all` | Revoke all tokens for the user |
-| GET | `/api/v1/tasks` | List tasks |
-| POST | `/api/v1/tasks` | Create a task |
-| GET | `/api/v1/tasks/:id` | Get one task |
-| PATCH | `/api/v1/tasks/:id` | Update a task |
-| POST | `/api/v1/tasks/:id/complete` | Mark a task completed |
-| POST | `/api/v1/tasks/:id/reopen` | Reopen a completed task |
-| DELETE | `/api/v1/tasks/:id` | Delete a task |
-| GET | `/api/v1/schedules` | List schedules |
-| POST | `/api/v1/schedules` | Create a schedule |
-| GET | `/api/v1/schedules/:id` | Get one schedule |
-| PATCH | `/api/v1/schedules/:id` | Update a schedule |
-| DELETE | `/api/v1/schedules/:id` | Delete a schedule |
-
-
-## Frontend integration (React + Axios)
-
-The API allows these Vite development origins by default:
-
-- `http://localhost:5173`
-- `http://127.0.0.1:5173`
-
-The allowed browser origins are configurable through `CORS_ORIGIN`, as a comma-separated list with no trailing slash. For example, when the frontend runs at `http://localhost:5174`, add that exact origin to `.env`:
-
-```env
-CORS_ORIGIN=http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174
-```
-
-Restart the API after changing the environment variable. CORS permits `GET`, `POST`, `PATCH`, `DELETE`, and preflight `OPTIONS` requests, including the `Authorization` header used by Bearer tokens. This API uses Bearer tokens in the Authorization header; it does not use cookie-based authentication.
-
-Install Axios in the React application:
-
-```bash
-npm install axios
-```
-
-Create `src/lib/api.js` in the frontend:
-
-```js
-import axios from 'axios';
-
-const api = axios.create({
-    baseURL: import.meta.env.VITE_API_URL ?? 'http://localhost:3000/api/v1',
-    headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-    },
-});
-
-api.interceptors.request.use(config => {
-    const token = sessionStorage.getItem('rencala_access_token');
-
-    if (token) {
-        config.headers.Authorization = `Bearer ${token}`;
-    }
-
-    return config;
-});
-
-export default api;
-```
-
-Add the optional frontend `.env` variable:
-
-```env
-VITE_API_URL=http://localhost:3000/api/v1
-```
-
-Login from a React component or auth service:
-
-```js
-import api from './lib/api';
-
-export async function login(email, password) {
-    const response = await api.post('/auth/login', { email, password });
-    const { access_token, user } = response.data.data;
-
-    sessionStorage.setItem('rencala_access_token', access_token);
-
-    return user;
-}
-
-export async function getCurrentUser() {
-    const response = await api.get('/auth/me');
-    return response.data.data.user;
-}
-
-export async function logout() {
-    try {
-        await api.post('/auth/logout');
-    } finally {
-        sessionStorage.removeItem('rencala_access_token');
-    }
-}
-```
-
-`sessionStorage` is shown for a simple development integration and is cleared when the browser tab session ends. Browser storage is accessible to JavaScript, so it is exposed if the frontend has an XSS vulnerability. For a public production application, consider moving to a carefully configured HttpOnly, Secure, SameSite cookie session design, alongside CSRF protections, rather than treating browser storage as a high-security token vault.
-
-Example task request after login:
-
-```js
-const response = await api.get('/tasks', {
-    params: {
-        status: 'todo',
-        page: 1,
-        per_page: 20,
-    },
-});
-
-console.log(response.data.data);
-```
+The API listens at `http://localhost:3000` by default.
 
 ## Authentication
 
-Registration and login are rate-limited. Passwords are hashed with bcrypt; raw passwords are never stored. The API issues random, expiring Bearer tokens. Only SHA-256 hashes of tokens are stored in `auth_tokens`, so a database read does not reveal active raw tokens. The default token lifetime is 30 days and can be configured with `TOKEN_TTL_DAYS` (1–90 days).
+Password registration and password login are disabled. The only sign-in option is GitHub OAuth.
 
-### Register
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/auth/github` | Start GitHub OAuth |
+| GET | `/api/v1/auth/github/callback` | GitHub callback handled by the API |
+| POST | `/api/v1/auth/exchange` | Exchange one-time login ticket for API token |
+| GET | `/api/v1/auth/me` | Current user |
+| POST | `/api/v1/auth/logout` | Revoke current session |
+| POST | `/api/v1/auth/logout-all` | Revoke all user sessions |
+| GET | `/api/v1/auth/verify-notification-email` | Verify a notification email using its one-time link |
 
-`POST /api/v1/auth/register`
+The OAuth flow uses a random `state` value, an HttpOnly SameSite cookie, a database-backed state record, and a short-lived single-use login ticket. The GitHub access token is not returned to the frontend. The API stores its own random bearer token as a SHA-256 hash in `auth_tokens`.
 
-```json
+The API bearer token expires after `TOKEN_TTL_DAYS` (default 30 days). Only the token hash is stored in the database.
+
+### Frontend handoff
+
+The frontend starts OAuth by navigating the browser to:
+
+```text
+http://localhost:3000/api/v1/auth/github
+```
+
+GitHub sends the browser back to the API. After successful verification, the API redirects to the frontend callback with a short-lived `ticket`. The frontend exchanges that ticket using:
+
+```http
+POST /api/v1/auth/exchange
+Content-Type: application/json
+
 {
-  "name": "Rencala User",
-  "email": "user@example.com",
-  "password": "UseAUniquePassword123!"
+  "ticket": "ONE_TIME_TICKET"
 }
 ```
 
-Passwords must be between 12 and 72 UTF-8 bytes. Successful registration returns the user and an access token. Save the token securely; it is shown only when the token is issued.
+The exchange response contains the Rencala user profile and the API access token.
 
-### Login
+## Profile and notifications
 
-`POST /api/v1/auth/login`
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/profile` | View profile and notification settings |
+| PATCH | `/api/v1/profile` | Update display name, notification email, or notification preference |
 
-```json
+The GitHub email is the account identity. The optional `notification_email` is a separate address.
+
+A notification email must be verified through a single-use link before `email_notifications_enabled` can be set to `true`. Changing the notification email resets verification and disables notifications until the new address is verified.
+
+Email notifications are currently sent for:
+- A new friend request.
+- A new chat message.
+
+The API does not send messages to the GitHub account email unless the user separately adds that address as their notification email and verifies it.
+
+## Friends
+
+Every endpoint below requires an API bearer token.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/friends/search?q=...` | Search users by display name or GitHub username |
+| GET | `/api/v1/friends` | List accepted friends |
+| GET | `/api/v1/friends/requests?direction=incoming` | List incoming requests |
+| GET | `/api/v1/friends/requests?direction=outgoing` | List outgoing requests |
+| POST | `/api/v1/friends/requests` | Send a friend request |
+| POST | `/api/v1/friends/requests/:id/accept` | Accept an incoming request |
+| POST | `/api/v1/friends/requests/:id/reject` | Reject an incoming request |
+| DELETE | `/api/v1/friends/:friendId` | Remove an accepted friend |
+
+Send a request:
+
+```http
+POST /api/v1/friends/requests
+Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+
 {
-  "email": "user@example.com",
-  "password": "UseAUniquePassword123!"
+  "recipient_id": 12
 }
 ```
 
-### Authenticated requests
+A conversation is created after the request is accepted. Removing a friend deletes that pair's conversation and message history.
 
-Send the access token in the HTTP Authorization header:
+## Chat
+
+Chat access is restricted server-side to accepted friends. A client cannot read or send messages by guessing another user's ID.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/chat` | List conversations and unread counts |
+| GET | `/api/v1/chat/:friendId/messages` | Get messages; supports `after` and `limit` query parameters |
+| POST | `/api/v1/chat/:friendId/messages` | Send a message |
+
+Send a message:
 
 ```http
+POST /api/v1/chat/12/messages
 Authorization: Bearer YOUR_ACCESS_TOKEN
+Content-Type: application/json
+
+{
+  "body": "Hey! How is your week going?"
+}
 ```
 
-Example:
+Messages are limited to 4,000 characters. The current frontend uses short polling to check for new messages; this API version does not use WebSockets.
 
-```http
-GET /api/v1/auth/me
-Authorization: Bearer YOUR_ACCESS_TOKEN
-```
+## Tasks and schedules
 
-### Logout and session revocation
+Task and schedule endpoints require authentication and are scoped to the current user.
 
-- `POST /api/v1/auth/logout` revokes the current token.
-- `POST /api/v1/auth/logout-all` revokes every token belonging to the authenticated user.
+### Tasks
 
-Both endpoints require a valid Bearer token. Expired or revoked tokens receive HTTP 401.
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/tasks` | List tasks, filters, pagination |
+| POST | `/api/v1/tasks` | Create task |
+| GET | `/api/v1/tasks/:id` | View task |
+| PATCH | `/api/v1/tasks/:id` | Update task |
+| POST | `/api/v1/tasks/:id/complete` | Complete task |
+| POST | `/api/v1/tasks/:id/reopen` | Reopen task |
+| DELETE | `/api/v1/tasks/:id` | Delete task |
 
-### Demo account
+Task statuses: `todo`, `in_progress`, `completed`, `cancelled`.
 
-Configure the seed account in `.env`:
+Priorities: `low`, `medium`, `high`, `urgent`.
+
+### Schedules
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/v1/schedules` | List schedules, date filters, pagination |
+| POST | `/api/v1/schedules` | Create schedule |
+| GET | `/api/v1/schedules/:id` | View schedule |
+| PATCH | `/api/v1/schedules/:id` | Update schedule |
+| DELETE | `/api/v1/schedules/:id` | Delete schedule |
+
+Deleting a schedule sets linked tasks' `schedule_id` to `NULL`; it does not delete those tasks.
+
+## Development seeder
+
+The demo seeder targets an existing GitHub-linked account. First sign in to Rencala with GitHub, then set:
 
 ```env
-SEED_USER_NAME=Rencala Demo
-SEED_USER_EMAIL=demo@rencala.local
-SEED_USER_PASSWORD=ChangeThisPassword123!
-BCRYPT_ROUNDS=12
-TOKEN_TTL_DAYS=30
+SEED_GITHUB_USERNAME=your_github_username
 ```
 
-Then run:
+Run:
 
 ```bash
-npm run db:migrate
 npm run db:seed
 ```
 
-Use the configured email and password with `POST /api/v1/auth/login`. The demo password above is intentionally an example only. Replace it in your local `.env`, and do not use it in a public environment.
+The seeder creates sample schedules and tasks for that account without creating a password-based demo user.
 
-### User data isolation
+## Database migrations
 
-All task and schedule endpoints require authentication. Records created through the API are associated with the authenticated user's `user_id`. List, read, update, and delete operations are scoped to that user. A user cannot read or modify another user's task or schedule by guessing its ID.
-
-The ownership migration adds nullable `user_id` columns to existing task and schedule tables to avoid destructive changes to existing rows. Existing records with a null `user_id` are not visible through authenticated endpoints; assign them to the intended owner deliberately if migrating an existing dataset.
-
-## Tasks
-
-### Create a task
-
-`POST /api/v1/tasks`
-
-Request body:
-
-```json
-{
-  "title": "Finish database assignment",
-  "description": "Complete the SQL exercises",
-  "status": "todo",
-  "priority": "high",
-  "due_at": "2026-12-05T15:00:00.000Z",
-  "schedule_id": null
-}
-```
-
-Fields:
-
-- `title` (required): string, maximum 150 characters.
-- `description` (optional): string or null.
-- `status` (optional): `todo`, `in_progress`, `completed`, or `cancelled`. Defaults to `todo`.
-- `priority` (optional): `low`, `medium`, `high`, or `urgent`. Defaults to `medium`.
-- `due_at` (optional): ISO 8601 datetime or null.
-- `schedule_id` (optional): existing schedule ID or null.
-
-When a task is created with status `completed`, the API sets `completed_at` automatically.
-
-### List tasks
-
-`GET /api/v1/tasks`
-
-Query parameters:
-
-| Parameter | Description |
+| Migration | Purpose |
 | --- | --- |
-| `page` | Page number; defaults to 1 |
-| `per_page` | Items per page; defaults to 20, maximum 100 |
-| `status` | Filter by task status |
-| `priority` | Filter by priority |
-| `schedule_id` | Filter by schedule ID; use `unassigned` for tasks without a schedule |
-| `q` | Search in task title |
-| `due_after` | Include tasks due at or after this ISO datetime |
-| `due_before` | Include tasks due at or before this ISO datetime |
+| `001_create_schedules.js` | Schedule table |
+| `002_create_tasks.js` | Task table and schedule relation |
+| `003_create_users_and_auth_tokens.js` | User and bearer token tables |
+| `004_add_user_ownership.js` | Task and schedule ownership |
+| `005_add_github_profile_fields.js` | GitHub identity and notification settings |
+| `006_create_github_oauth_tables.js` | OAuth state and one-time login tickets |
+| `007_create_friends_and_chat_tables.js` | Friend requests, conversations, and messages |
+| `008_github_only_and_notification_verification.js` | Nullable legacy credentials and notification email verification |
 
-Example:
+Existing users are linked to GitHub by matching their verified GitHub email address. Review account data and back up the database before applying these migrations to an existing installation.
 
-```http
-GET /api/v1/tasks?status=todo&priority=high&page=1&per_page=20
+## Testing
+
+Run the MySQL-backed integration suite against a dedicated test database whose name ends in `_test`:
+
+```env
+DB_NAME=rencala_test
 ```
 
-### Update, complete, reopen, and delete
+Then:
 
-- `PATCH /api/v1/tasks/:id`: send one or more writable task fields.
-- `POST /api/v1/tasks/:id/complete`: sets status to `completed` and records `completed_at`.
-- `POST /api/v1/tasks/:id/reopen`: sets status to `todo` and clears `completed_at`.
-- `DELETE /api/v1/tasks/:id`: deletes the task and returns HTTP 204.
-
-## Schedules
-
-### Create a schedule
-
-`POST /api/v1/schedules`
-
-Request body:
-
-```json
-{
-  "title": "Project meeting",
-  "description": "Discuss the next release",
-  "starts_at": "2026-12-02T02:00:00.000Z",
-  "ends_at": "2026-12-02T03:00:00.000Z",
-  "all_day": false,
-  "location": "Meeting room"
-}
+```bash
+npm test
 ```
 
-Fields:
+The GitHub Actions workflow runs migrations and the integration tests against MySQL 8.4.
 
-- `title` (required): string, maximum 150 characters.
-- `description` (optional): string or null.
-- `starts_at` (required): ISO 8601 datetime.
-- `ends_at` (required): ISO 8601 datetime; must be later than `starts_at`.
-- `all_day` (optional): boolean; defaults to false.
-- `location` (optional): string or null, maximum 180 characters.
+## Security notes
 
-Datetime values are normalized to UTC before being stored in MySQL `DATETIME` columns.
-
-### List schedules
-
-`GET /api/v1/schedules`
-
-Query parameters:
-
-| Parameter | Description |
-| --- | --- |
-| `page` | Page number; defaults to 1 |
-| `per_page` | Items per page; defaults to 20, maximum 100 |
-| `from` | Only schedules starting at or after this ISO datetime |
-| `to` | Only schedules starting at or before this ISO datetime |
-| `all_day` | Filter with `true` or `false` |
-| `q` | Search in schedule title |
-
-Deleting a schedule does not delete its tasks. The foreign key uses `ON DELETE SET NULL`, so linked tasks become unassigned.
-
-## Response format
-
-Successful resource responses use a `data` property:
-
-```json
-{
-  "data": {
-    "id": 1,
-    "title": "Finish database assignment"
-  }
-}
-```
-
-Collection responses include pagination metadata:
-
-```json
-{
-  "data": [],
-  "pagination": {
-    "total": 0,
-    "per_page": 20,
-    "current_page": 1,
-    "last_page": 1,
-    "from": null,
-    "to": null
-  }
-}
-```
-
-Errors use a consistent format:
-
-```json
-{
-  "error": {
-    "message": "Task not found."
-  }
-}
-```
-
-Common status codes: `400` invalid input, `404` missing route or resource, `409` database conflict, and `500` unexpected server error. Successful creation returns `201`; successful deletion returns `204`.
-
-## Database design
-
-### `users`
-
-- `id`
-- `name`
-- `email` (unique)
-- `password_hash` (bcrypt hash)
-- `created_at`, `updated_at`
-
-### `auth_tokens`
-
-- `id`
-- `user_id` (foreign key to `users.id`)
-- `token_hash` (unique SHA-256 hash; raw token is not stored)
-- `expires_at`
-- `last_used_at`
-- `created_at`, `updated_at`
-
-### `schedules`
-
-- `id`
-- `user_id` (nullable foreign key to `users.id`)
-- `title`
-- `description`
-- `starts_at`
-- `ends_at`
-- `all_day`
-- `location`
-- `created_at`, `updated_at`
-
-### `tasks`
-
-- `id`
-- `user_id` (nullable foreign key to `users.id`)
-- `title`
-- `description`
-- `status`
-- `priority`
-- `due_at`
-- `completed_at`
-- `schedule_id` (nullable foreign key to `schedules.id`)
-- `created_at`, `updated_at`
-
-## Project structure
-
-```text
-rencala-api/
-├── database/
-│   └── migrations/
-│       ├── 001_create_schedules.js
-│       ├── 002_create_tasks.js
-│       ├── 003_create_users_and_auth_tokens.js
-│       └── 004_add_user_ownership.js
-│   └── seeders/
-│       └── seed.js
-├── src/
-│   ├── middleware/
-│   │   ├── auth.js
-│   │   └── error-handler.js
-│   ├── routes/
-│   │   ├── auth.js
-│   │   ├── index.js
-│   │   ├── schedules.js
-│   │   └── tasks.js
-│   ├── services/
-│   │   └── auth.js
-│   ├── utils/
-│   │   └── http.js
-│   ├── app.js
-│   └── server.js
-├── .env.example
-├── .gitignore
-├── package.json
-└── schemakit.config.js
-```
-
-## Notes
-
-- This API includes token authentication and per-user task/schedule filtering, but it has not yet been security-audited or tested under production traffic.
-- Registration is intentionally open for this testing version. Add an invitation or verification policy before opening registration to the public.
-- Request bodies are validated by the API; client-side validation should not be treated as a security boundary.
-- SchemaKit provides SQL schema definitions and query execution. Express handles HTTP routing and request/response processing.
-- Keep secrets in `.env`; only `.env.example` belongs in Git.
+- Keep GitHub client secrets and SMTP credentials in the API `.env`; never expose them through Vite's `VITE_*` variables.
+- OAuth state and login tickets are random, expiring, and single-use.
+- Notification email verification links are also single-use and expire after 30 minutes.
+- The API checks accepted friendship for every message read and send.
+- The frontend stores the API bearer token in `sessionStorage` for this development version. JavaScript-accessible storage is exposed to XSS; review the token storage approach before production.
+- This project has integration coverage, but it has not had an independent security audit or production load test.
 
 ## Author
 
