@@ -26,6 +26,10 @@ jobs:
     env:
       NODE_ENV: test
       PORT: 3000
+      FRONTEND_URL: http://localhost:5173
+      PUBLIC_API_URL: http://localhost:3000
+      COOKIE_SECURE: "false"
+      CORS_ORIGIN: http://localhost:5173
       DB_HOST: 127.0.0.1
       DB_PORT: 3306
       DB_USER: root
@@ -33,10 +37,9 @@ jobs:
       DB_NAME: rencala_test
       DB_CONNECTION_LIMIT: 10
       TOKEN_TTL_DAYS: 1
-      BCRYPT_ROUNDS: 10
-      SEED_USER_NAME: Rencala CI
-      SEED_USER_EMAIL: rencala-ci@example.test
-      SEED_USER_PASSWORD: RencalaCISeedPassword123!
+      GITHUB_CLIENT_ID: rencala-ci-client
+      GITHUB_CLIENT_SECRET: rencala-ci-secret
+      GITHUB_CALLBACK_URL: http://localhost:3000/api/v1/auth/github/callback
 
     steps:
       - name: Checkout repository
@@ -52,11 +55,6 @@ jobs:
 
       - name: Run database migrations
         run: npm run db:migrate
-
-      - name: Run seeder twice to verify idempotency
-        run: |
-          npm run db:seed
-          npm run db:seed
 
       - name: Run API integration tests
         run: npm test
