@@ -95,8 +95,7 @@ async function githubFetch(url, token) {
 }
 
 async function verifiedPrimaryEmail(token, user) {
-    if (user.email && typeof user.email === 'string') return user.email.toLowerCase();
-
+    // Use GitHub's email endpoint so account linking is based on a verified address.
     const emails = await githubFetch('https://api.github.com/user/emails', token);
     const selected = emails.find(item => item.primary && item.verified)
         ?? emails.find(item => item.verified);
