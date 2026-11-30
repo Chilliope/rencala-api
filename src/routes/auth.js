@@ -4,7 +4,7 @@ import { DB, Database } from 'schemakit';
 import { authRequired } from '../middleware/auth.js';
 import { asyncHandler, httpError } from '../utils/http.js';
 
-const FRONTEND_URL = (process.env.FRONTEND_URL ?? 'http://localhost:5173').replace(/\\/$/, '');
+const FRONTEND_URL = (process.env.FRONTEND_URL ?? 'http://localhost:5173').replace(/\/$/, '');
 import {
     startGithubOAuth,
     handleGithubCallback,
