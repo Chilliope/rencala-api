@@ -73,7 +73,7 @@ router.patch('/', asyncHandler(async (req, res) => {
                     expires_at: expiresAt,
                 });
 
-                verificationUrl = PUBLIC_API_URL + '/api/v1/profile/verify-notification-email?token=' + encodeURIComponent(token);
+                verificationUrl = PUBLIC_API_URL + '/api/v1/auth/verify-notification-email?token=' + encodeURIComponent(token);
                 const message = buildEmailVerificationMessage({
                     name: updates.name ?? existing.name,
                     verificationUrl,
@@ -117,33 +117,6 @@ router.patch('/', asyncHandler(async (req, res) => {
     });
 }));
 
-router.get('/verify-notification-email', asyncHandler(async (req, res) => {
-    const token = req.query.token;
-    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(token)) {
-        return res.redirect(FRONTEND_URL + '/app/profile?email_verification=invalid');
-    }
 
-    const tokenHash = hashToken(token);
-    const userId = await Database.transaction(async trx => {
-        const rows = await trx.query(
-            'SELECT user_id FROM notification_email_tokens WHERE token_hash = ? AND expires_at > UTC_TIMESTAMP() FOR UPDATE',
-            [tokenHash]
-        );
-        if (!rows.length) return null;
-
-        await trx.execute('DELETE FROM notification_email_tokens WHERE token_hash = ?', [tokenHash]);
-        return rows[0].user_id;
-    });
-
-    if (!userId) {
-        return res.redirect(FRONTEND_URL + '/app/profile?email_verification=expired');
-    }
-
-    await DB.table('users').where('id', userId).update({
-        notification_email_verified_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
-    });
-
-    return res.redirect(FRONTEND_URL + '/app/profile?email_verification=success');
-}));
 
 export default router;
