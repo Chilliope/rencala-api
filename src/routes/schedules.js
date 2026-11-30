@@ -68,8 +68,25 @@ function validateSchedulePayload(body, { partial = false } = {}) {
     return data;
 }
 
-function toComparableDate(value) {
-    return value instanceof Date ? value : new Date(value);
+function comparableDate(value) {
+    const date = value instanceof Date ? value : new Date(value);
+
+    if (Number.isNaN(date.getTime())) {
+        throw httpError(500, 'Stored schedule datetime is invalid.');
+    }
+
+    return date.toISOString();
+}
+
+async function findOwnedSchedule(id, userId) {
+    const schedule = await DB.table('schedules')
+        .where('id', id)
+        .where('user_id', userId)
+        .first();
+
+    if (!schedule) throw httpError(404, 'Schedule not found.');
+
+    return schedule;
 }
 
 // GET /api/v1/schedules
@@ -81,7 +98,7 @@ router.get('/', asyncHandler(async (req, res) => {
         throw httpError(400, 'per_page must not exceed 100.');
     }
 
-    const query = DB.table('schedules');
+    const query = DB.table('schedules').where('user_id', req.user.id);
 
     if (req.query.from !== undefined) {
         query.where('starts_at', '>=', parseDateTime(req.query.from, 'from'));
@@ -126,9 +143,12 @@ router.post('/', asyncHandler(async (req, res) => {
     const data = validateSchedulePayload(req.body);
     assertDateRange(data.starts_at, data.ends_at);
 
+    data.user_id = req.user.id;
+
     const result = await DB.table('schedules').insert(data);
     const schedule = await DB.table('schedules')
         .where('id', result.insertId)
+        .where('user_id', req.user.id)
         .first();
 
     res.status(201).json({ data: schedule });
@@ -137,9 +157,7 @@ router.post('/', asyncHandler(async (req, res) => {
 // GET /api/v1/schedules/:id
 router.get('/:id', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const schedule = await DB.table('schedules').where('id', id).first();
-
-    if (!schedule) throw httpError(404, 'Schedule not found.');
+    const schedule = await findOwnedSchedule(id, req.user.id);
 
     res.json({ data: schedule });
 }));
@@ -147,34 +165,33 @@ router.get('/:id', asyncHandler(async (req, res) => {
 // PATCH /api/v1/schedules/:id
 router.patch('/:id', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const existing = await DB.table('schedules').where('id', id).first();
-
-    if (!existing) throw httpError(404, 'Schedule not found.');
+    const existing = await findOwnedSchedule(id, req.user.id);
 
     const data = validateSchedulePayload(req.body, { partial: true });
-    const startsAt = data.starts_at ?? existing.starts_at;
-    const endsAt = data.ends_at ?? existing.ends_at;
+    const startsAt = data.starts_at ?? comparableDate(existing.starts_at);
+    const endsAt = data.ends_at ?? comparableDate(existing.ends_at);
 
-    assertDateRange(
-        toComparableDate(startsAt).toISOString(),
-        toComparableDate(endsAt).toISOString()
-    );
+    assertDateRange(startsAt, endsAt);
 
-    await DB.table('schedules').where('id', id).update(data);
-    const schedule = await DB.table('schedules').where('id', id).first();
+    await DB.table('schedules')
+        .where('id', id)
+        .where('user_id', req.user.id)
+        .update(data);
 
+    const schedule = await findOwnedSchedule(id, req.user.id);
     res.json({ data: schedule });
 }));
 
 // DELETE /api/v1/schedules/:id
-// Tasks linked to this schedule are retained; their schedule_id is set to NULL.
 router.delete('/:id', asyncHandler(async (req, res) => {
     const id = parsePositiveInteger(req.params.id, 'id');
-    const existing = await DB.table('schedules').where('id', id).first();
+    await findOwnedSchedule(id, req.user.id);
 
-    if (!existing) throw httpError(404, 'Schedule not found.');
+    await DB.table('schedules')
+        .where('id', id)
+        .where('user_id', req.user.id)
+        .delete();
 
-    await DB.table('schedules').where('id', id).delete();
     res.status(204).end();
 }));
 
