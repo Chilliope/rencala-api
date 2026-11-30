@@ -3,50 +3,55 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { randomUUID } from 'node:crypto';
 
-import { Database, Migrator } from 'schemakit';
+import { Database, DB, Migrator } from 'schemakit';
+import { issueToken } from '../src/services/auth.js';
 import config from '../schemakit.config.js';
 import app from '../src/app.js';
 
-const testSuffix = randomUUID();
+const suffix = randomUUID();
 const userA = {
     name: 'Rencala Test One',
-    email: `rencala-one-${testSuffix}@example.test`,
-    password: 'RencalaTestPassword123!',
+    email: `rencala-one-${suffix}@example.test`,
+    github_id: Date.now() * 1000 + 101,
+    github_username: `rencala-one-${suffix.slice(0, 8)}`,
+    avatar_url: 'https://avatars.githubusercontent.com/u/10001?v=4',
 };
 const userB = {
-    name: 'Rencala Test Two',
-    email: `rencala-two-${testSuffix}@example.test`,
-    password: 'RencalaTestPassword456!',
+    name: 'Rencala Friend User',
+    email: `rencala-two-${suffix}@example.test`,
+    github_id: Date.now() * 1000 + 202,
+    github_username: `rencala-two-${suffix.slice(0, 8)}`,
+    avatar_url: 'https://avatars.githubusercontent.com/u/10002?v=4',
 };
 
 let server;
 let baseUrl;
+let accountA;
+let accountB;
+let tokenA;
+let tokenB;
 
 async function request(path, { method = 'GET', token, body } = {}) {
     const headers = {};
-
-    if (body !== undefined) {
-        headers['content-type'] = 'application/json';
-    }
-
-    if (token) {
-        headers.authorization = `Bearer ${token}`;
-    }
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    if (token) headers.authorization = `Bearer ${token}`;
 
     const response = await fetch(`${baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: 'manual',
     });
 
-    const payload = response.status === 204 ? null : await response.json();
+    const payload = response.status === 204 || response.status === 302
+        ? null
+        : await response.json();
 
     return { response, payload };
 }
 
 before(async () => {
     const databaseName = config.database.database ?? '';
-
     if (!/_test$/i.test(databaseName)) {
         throw new Error(
             'Integration tests require a dedicated database whose name ends with "_test". ' +
@@ -55,28 +60,34 @@ before(async () => {
     }
 
     await Database.connect(config.database);
+    const migrator = new Migrator({ directory: config.migrations.directory });
+    await migrator.migrate();
 
-    const migrator = new Migrator({
-        directory: config.migrations.directory,
+    const createdA = await DB.table('users').insert({
+        ...userA,
+        password_hash: null,
+    });
+    const createdB = await DB.table('users').insert({
+        ...userB,
+        password_hash: null,
     });
 
-    await migrator.migrate();
+    accountA = { id: createdA.insertId, ...userA };
+    accountB = { id: createdB.insertId, ...userB };
+    tokenA = (await issueToken(accountA.id)).token;
+    tokenB = (await issueToken(accountB.id)).token;
 
     await new Promise((resolve, reject) => {
         server = app.listen(0, '127.0.0.1', error => {
             if (error) return reject(error);
-
-            const address = server.address();
-            baseUrl = `http://127.0.0.1:${address.port}`;
+            baseUrl = `http://127.0.0.1:${server.address().port}`;
             resolve();
         });
     });
 });
 
 after(async () => {
-    if (server) {
-        await new Promise(resolve => server.close(resolve));
-    }
+    if (server) await new Promise(resolve => server.close(resolve));
 
     if (Database.isConnected()) {
         try {
@@ -90,152 +101,151 @@ after(async () => {
     }
 });
 
-test('authentication, schedule/task CRUD, and user isolation', async () => {
-    // Browser preflight requests from the default Vite origin are allowed.
-    const preflight = await fetch(`${baseUrl}/api/v1/auth/login`, {
+test('GitHub-only authentication and browser OAuth entry', async () => {
+    const preflight = await fetch(`${baseUrl}/api/v1/auth/github`, {
         method: 'OPTIONS',
         headers: {
             Origin: 'http://localhost:5173',
-            'Access-Control-Request-Method': 'POST',
-            'Access-Control-Request-Headers': 'authorization,content-type',
+            'Access-Control-Request-Method': 'GET',
+            'Access-Control-Request-Headers': 'authorization',
         },
     });
-
     assert.equal(preflight.status, 204);
-    assert.equal(
-        preflight.headers.get('access-control-allow-origin'),
-        'http://localhost:5173'
-    );
+    assert.equal(preflight.headers.get('access-control-allow-origin'), 'http://localhost:5173');
 
-    // An unrelated browser origin is not granted CORS access.
-    const blockedOrigin = await fetch(`${baseUrl}/api/v1/auth/login`, {
+    const oauthStart = await request('/api/v1/auth/github');
+    assert.equal(oauthStart.response.status, 302);
+    assert.match(oauthStart.response.headers.get('location'), /^https:\/\/github\.com\/login\/oauth\/authorize/);
+    assert.match(oauthStart.response.headers.get('set-cookie'), /HttpOnly/);
+    assert.match(oauthStart.response.headers.get('set-cookie'), /SameSite=Lax/);
+
+    const blockedOrigin = await fetch(`${baseUrl}/api/v1/auth/github`, {
         method: 'OPTIONS',
         headers: {
             Origin: 'https://untrusted.example',
-            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Method': 'GET',
         },
     });
-
     assert.equal(blockedOrigin.headers.get('access-control-allow-origin'), null);
 
-    // Protected resources reject requests without a token.
-    const unauthenticated = await request('/api/v1/tasks');
+    const passwordLogin = await request('/api/v1/auth/login', {
+        method: 'POST',
+        body: { email: userA.email, password: 'irrelevant' },
+    });
+    assert.equal(passwordLogin.response.status, 410);
+
+    const passwordRegister = await request('/api/v1/auth/register', {
+        method: 'POST',
+        body: { name: 'No Password', email: 'no-password@example.test', password: 'irrelevant' },
+    });
+    assert.equal(passwordRegister.response.status, 410);
+
+    const me = await request('/api/v1/auth/me', { token: tokenA });
+    assert.equal(me.response.status, 200);
+    assert.equal(me.payload.data.user.github_username, userA.github_username);
+    assert.equal(me.payload.data.user.avatar_url, userA.avatar_url);
+
+    const unauthenticated = await request('/api/v1/friends');
     assert.equal(unauthenticated.response.status, 401);
+});
 
-    // Register the first account.
-    const registeredA = await request('/api/v1/auth/register', {
-        method: 'POST',
-        body: userA,
+test('profile notification email verification and settings', async () => {
+    const saved = await request('/api/v1/profile', {
+        method: 'PATCH',
+        token: tokenA,
+        body: { notification_email: `notify-${suffix}@example.test` },
     });
 
-    assert.equal(registeredA.response.status, 201);
+    assert.equal(saved.response.status, 200);
+    assert.ok(saved.payload.development_verification_url);
 
-    const tokenA = registeredA.payload.data.access_token;
-    assert.ok(tokenA);
-    assert.equal(registeredA.payload.data.user.email, userA.email);
-    assert.equal(Object.hasOwn(registeredA.payload.data.user, 'password_hash'), false);
+    const verified = await request(new URL(saved.payload.development_verification_url).pathname + new URL(saved.payload.development_verification_url).search);
+    assert.equal(verified.response.status, 302);
+    assert.match(verified.response.headers.get('location'), /email_verification=success/);
 
-    // The token resolves to the correct user.
-    const meA = await request('/api/v1/auth/me', { token: tokenA });
-    assert.equal(meA.response.status, 200);
-    assert.equal(meA.payload.data.user.id, registeredA.payload.data.user.id);
+    const enabled = await request('/api/v1/profile', {
+        method: 'PATCH',
+        token: tokenA,
+        body: { email_notifications_enabled: true, name: 'Rencala Tester' },
+    });
+    assert.equal(enabled.response.status, 200);
+    assert.equal(enabled.payload.data.notification_email_verified, true);
+    assert.equal(enabled.payload.data.email_notifications_enabled, true);
+    assert.equal(enabled.payload.data.name, 'Rencala Tester');
 
-    // Create a schedule for account A.
-    const start = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    const cannotEnableUnverified = await request('/api/v1/profile', {
+        method: 'PATCH',
+        token: tokenB,
+        body: { email_notifications_enabled: true },
+    });
+    assert.equal(cannotEnableUnverified.response.status, 422);
+});
 
-    const createdSchedule = await request('/api/v1/schedules', {
+test('friend requests gate chat; accepted friends can exchange messages', async () => {
+    const search = await request('/api/v1/friends/search?q=Rencala%20Friend', { token: tokenA });
+    assert.equal(search.response.status, 200);
+    assert.ok(search.payload.data.some(user => user.id === accountB.id));
+
+    const sent = await request('/api/v1/friends/requests', {
         method: 'POST',
         token: tokenA,
-        body: {
-            title: 'Integration test schedule',
-            description: 'Schedule owned by account A.',
-            starts_at: start.toISOString(),
-            ends_at: end.toISOString(),
-            all_day: false,
-            location: 'Test environment',
-        },
+        body: { recipient_id: accountB.id },
     });
+    assert.equal(sent.response.status, 201);
 
-    assert.equal(createdSchedule.response.status, 201);
-    const scheduleId = createdSchedule.payload.data.id;
-    assert.ok(scheduleId);
-
-    // Create a task attached to account A's schedule.
-    const createdTask = await request('/api/v1/tasks', {
+    const blocked = await request(`/api/v1/chat/${accountB.id}/messages`, {
         method: 'POST',
         token: tokenA,
-        body: {
-            title: 'Integration test task',
-            description: 'Task owned by account A.',
-            priority: 'high',
-            schedule_id: scheduleId,
-        },
+        body: { body: 'This must not go through before accepting.' },
     });
+    assert.equal(blocked.response.status, 403);
 
-    assert.equal(createdTask.response.status, 201);
-    const taskId = createdTask.payload.data.id;
-    assert.equal(createdTask.payload.data.user_id, registeredA.payload.data.user.id);
+    const incoming = await request('/api/v1/friends/requests?direction=incoming', { token: tokenB });
+    assert.equal(incoming.response.status, 200);
+    assert.equal(incoming.payload.data.length, 1);
 
-    // Complete and reopen the task.
-    const completed = await request(`/api/v1/tasks/${taskId}/complete`, {
+    const accepted = await request(`/api/v1/friends/requests/${incoming.payload.data[0].id}/accept`, {
         method: 'POST',
-        token: tokenA,
-    });
-    assert.equal(completed.response.status, 200);
-    assert.equal(completed.payload.data.status, 'completed');
-
-    const reopened = await request(`/api/v1/tasks/${taskId}/reopen`, {
-        method: 'POST',
-        token: tokenA,
-    });
-    assert.equal(reopened.response.status, 200);
-    assert.equal(reopened.payload.data.status, 'todo');
-
-    // Register account B and confirm it cannot access account A's data.
-    const registeredB = await request('/api/v1/auth/register', {
-        method: 'POST',
-        body: userB,
-    });
-
-    assert.equal(registeredB.response.status, 201);
-    const tokenB = registeredB.payload.data.access_token;
-
-    const foreignTask = await request(`/api/v1/tasks/${taskId}`, {
         token: tokenB,
     });
-    assert.equal(foreignTask.response.status, 404);
+    assert.equal(accepted.response.status, 200);
 
-    const schedulesB = await request('/api/v1/schedules', { token: tokenB });
-    assert.equal(schedulesB.response.status, 200);
-    assert.equal(schedulesB.payload.pagination.total, 0);
+    const friendsA = await request('/api/v1/friends', { token: tokenA });
+    const friendsB = await request('/api/v1/friends', { token: tokenB });
+    assert.ok(friendsA.payload.data.some(friend => friend.id === accountB.id));
+    assert.ok(friendsB.payload.data.some(friend => friend.id === accountA.id));
 
-    // Account B cannot attach a task to account A's schedule.
-    const crossOwnerSchedule = await request('/api/v1/tasks', {
+    const sentMessage = await request(`/api/v1/chat/${accountB.id}/messages`, {
         method: 'POST',
+        token: tokenA,
+        body: { body: 'Hello from account A.' },
+    });
+    assert.equal(sentMessage.response.status, 201);
+    assert.equal(sentMessage.payload.data.body, 'Hello from account A.');
+
+    const received = await request(`/api/v1/chat/${accountA.id}/messages`, { token: tokenB });
+    assert.equal(received.response.status, 200);
+    assert.equal(received.payload.data.length, 1);
+    assert.equal(received.payload.data[0].sender_id, accountA.id);
+
+    const inbox = await request('/api/v1/chat', { token: tokenB });
+    assert.equal(inbox.response.status, 200);
+    assert.equal(inbox.payload.data.length, 1);
+
+    const removed = await request(`/api/v1/friends/${accountA.id}`, {
+        method: 'DELETE',
         token: tokenB,
-        body: {
-            title: 'Invalid cross-owner task',
-            schedule_id: scheduleId,
-        },
     });
-    assert.equal(crossOwnerSchedule.response.status, 400);
+    assert.equal(removed.response.status, 200);
 
-    // Login creates a new token and logout revokes the current one.
-    const login = await request('/api/v1/auth/login', {
-        method: 'POST',
-        body: { email: userA.email, password: userA.password },
-    });
-    assert.equal(login.response.status, 200);
+    const blockedAgain = await request(`/api/v1/chat/${accountB.id}/messages`, { token: tokenA });
+    assert.equal(blockedAgain.response.status, 403);
+});
 
-    const logout = await request('/api/v1/auth/logout', {
-        method: 'POST',
-        token: login.payload.data.access_token,
-    });
+test('access tokens can still be revoked', async () => {
+    const logout = await request('/api/v1/auth/logout', { method: 'POST', token: tokenA });
     assert.equal(logout.response.status, 200);
 
-    const revoked = await request('/api/v1/auth/me', {
-        token: login.payload.data.access_token,
-    });
+    const revoked = await request('/api/v1/auth/me', { token: tokenA });
     assert.equal(revoked.response.status, 401);
 });
