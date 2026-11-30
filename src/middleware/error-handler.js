@@ -11,7 +11,7 @@ export function errorHandler(error, req, res, next) {
         return next(error);
     }
 
-    let statusCode = error.statusCode ?? 500;
+    let statusCode = error.statusCode ?? error.status ?? 500;
     let message = error.message ?? 'Internal server error.';
 
     if (error.code === 'ER_DUP_ENTRY') {
