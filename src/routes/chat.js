@@ -50,7 +50,7 @@ router.get('/:friendId/messages', asyncHandler(async (req, res) => {
     const limit = req.query.limit ? parsePositiveInteger(req.query.limit, 'limit') : 50;
     if (limit > 100) throw httpError(422, 'limit must not exceed 100.');
 
-    await Database.execute(
+    const readResult = await Database.execute(
         'UPDATE chat_messages SET read_at = UTC_TIMESTAMP() WHERE conversation_id = ? AND sender_id = ? AND read_at IS NULL',
         [conversation.id, friendId]
     );
@@ -67,7 +67,11 @@ router.get('/:friendId/messages', asyncHandler(async (req, res) => {
         [conversation.id, afterId, limit]
     );
 
-    res.json({ data: messages, conversation_id: conversation.id });
+    res.json({
+        data: messages,
+        conversation_id: conversation.id,
+        read_count: readResult.affectedRows ?? 0,
+    });
 }));
 
 router.post('/:friendId/messages', asyncHandler(async (req, res) => {
@@ -78,11 +82,10 @@ router.post('/:friendId/messages', asyncHandler(async (req, res) => {
     if (body.length > 4000) throw httpError(422, 'Message must not exceed 4000 characters.');
 
     const conversation = await getConversation(key);
-    const result = await DB.table('chat_messages').insert({
-        conversation_id: conversation.id,
-        sender_id: req.user.id,
-        body,
-    });
+    const result = await Database.execute(
+        'INSERT INTO chat_messages (conversation_id, sender_id, body) VALUES (?, ?, ?)',
+        [conversation.id, req.user.id, body]
+    );
 
     await DB.table('chat_conversations').where('id', conversation.id).update({
         updated_at: new Date().toISOString().slice(0, 19).replace('T', ' '),
