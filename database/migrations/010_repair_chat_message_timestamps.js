@@ -18,7 +18,7 @@ export async function up(Schema) {
     }
 
     if (changes.length > 0) {
-        await Schema.query(`ALTER TABLE `chat_messages` ${changes.join(', ')}`);
+        await Schema.query(`ALTER TABLE \`chat_messages\` ${changes.join(', ')}`);
     }
 }
 
