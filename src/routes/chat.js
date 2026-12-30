@@ -83,7 +83,7 @@ router.post('/:friendId/messages', asyncHandler(async (req, res) => {
 
     const conversation = await getConversation(key);
     const result = await Database.execute(
-        'INSERT INTO chat_messages (conversation_id, sender_id, body) VALUES (?, ?, ?)',
+        'INSERT INTO chat_messages (conversation_id, sender_id, body, created_at, updated_at) VALUES (?, ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())',
         [conversation.id, req.user.id, body]
     );
 
