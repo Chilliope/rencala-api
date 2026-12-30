@@ -16,6 +16,18 @@ async function startServer() {
 
     await Database.connect(config.database);
 
+    // TIMESTAMP columns are converted using the MySQL session timezone.
+    // Initialize every pooled connection as UTC, not just the first one.
+    const connectionCount = Math.max(1, config.database.connectionLimit ?? 10);
+    await Promise.all(Array.from({ length: connectionCount }, async () => {
+        const connection = await Database.pool.getConnection();
+        try {
+            await connection.query("SET time_zone = '+00:00'");
+        } finally {
+            connection.release();
+        }
+    }));
+
     const server = app.listen(PORT, () => {
         console.log(`Rencala API listening on port ${PORT}`);
     });
