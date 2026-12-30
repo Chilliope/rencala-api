@@ -56,7 +56,8 @@ router.get('/:friendId/messages', asyncHandler(async (req, res) => {
     );
 
     const messages = await Database.query(
-        `SELECT m.id, m.sender_id, m.body, m.read_at, m.created_at,
+        `SELECT m.id, m.conversation_id, m.sender_id, m.body, m.read_at,
+            m.created_at, m.updated_at,
             u.name AS sender_name, u.avatar_url AS sender_avatar
          FROM chat_messages m
          JOIN users u ON u.id = m.sender_id
@@ -88,7 +89,8 @@ router.post('/:friendId/messages', asyncHandler(async (req, res) => {
     });
 
     const [message] = await Database.query(
-        `SELECT m.id, m.sender_id, m.body, m.read_at, m.created_at,
+        `SELECT m.id, m.conversation_id, m.sender_id, m.body, m.read_at,
+            m.created_at, m.updated_at,
             u.name AS sender_name, u.avatar_url AS sender_avatar
          FROM chat_messages m JOIN users u ON u.id = m.sender_id
          WHERE m.id = ? LIMIT 1`,
