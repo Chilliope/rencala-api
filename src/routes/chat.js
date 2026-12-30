@@ -31,7 +31,7 @@ router.get('/', asyncHandler(async (req, res) => {
     const conversations = await Database.query(
         `SELECT c.id AS conversation_id, u.id AS friend_id, u.name, u.github_username, u.avatar_url,
             (SELECT m.body FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message,
-            (SELECT m.created_at FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
+            (SELECT DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s.000Z') FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.id DESC LIMIT 1) AS last_message_at,
             (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id <> ? AND m.read_at IS NULL) AS unread_count
          FROM chat_conversations c
          JOIN users u ON u.id = CASE WHEN c.user_low_id = ? THEN c.user_high_id ELSE c.user_low_id END
@@ -56,8 +56,10 @@ router.get('/:friendId/messages', asyncHandler(async (req, res) => {
     );
 
     const messages = await Database.query(
-        `SELECT m.id, m.conversation_id, m.sender_id, m.body, m.read_at,
-            m.created_at, m.updated_at,
+        `SELECT m.id, m.conversation_id, m.sender_id, m.body,
+            DATE_FORMAT(m.read_at, '%Y-%m-%dT%H:%i:%s.000Z') AS read_at,
+            DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS created_at,
+            DATE_FORMAT(m.updated_at, '%Y-%m-%dT%H:%i:%s.000Z') AS updated_at,
             u.name AS sender_name, u.avatar_url AS sender_avatar
          FROM chat_messages m
          JOIN users u ON u.id = m.sender_id
@@ -92,8 +94,10 @@ router.post('/:friendId/messages', asyncHandler(async (req, res) => {
     });
 
     const [message] = await Database.query(
-        `SELECT m.id, m.conversation_id, m.sender_id, m.body, m.read_at,
-            m.created_at, m.updated_at,
+        `SELECT m.id, m.conversation_id, m.sender_id, m.body,
+            DATE_FORMAT(m.read_at, '%Y-%m-%dT%H:%i:%s.000Z') AS read_at,
+            DATE_FORMAT(m.created_at, '%Y-%m-%dT%H:%i:%s.000Z') AS created_at,
+            DATE_FORMAT(m.updated_at, '%Y-%m-%dT%H:%i:%s.000Z') AS updated_at,
             u.name AS sender_name, u.avatar_url AS sender_avatar
          FROM chat_messages m JOIN users u ON u.id = m.sender_id
          WHERE m.id = ? LIMIT 1`,
